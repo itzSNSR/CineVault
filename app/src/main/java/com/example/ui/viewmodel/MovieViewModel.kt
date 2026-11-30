@@ -605,6 +605,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     .build()
 
                 var bodyString: String? = null
+                var bestVersionCode = -1
                 for (targetUrl in endpoints) {
                     try {
                         val finalUrl = if (targetUrl.contains("jsdelivr")) "$targetUrl?t=${System.currentTimeMillis()}" else targetUrl
@@ -616,9 +617,20 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
                         client.newCall(request).execute().use { response ->
                             if (response.isSuccessful) {
-                                bodyString = response.body?.string()
+                                val candidateBody = response.body?.string()
+                                if (!candidateBody.isNullOrBlank()) {
+                                    // A CDN can lag behind main; never let a stale copy mask a newer release.
+                                    val candidateCode = try {
+                                        org.json.JSONObject(candidateBody).optInt("versionCode", 0)
+                                    } catch (_: Exception) {
+                                        0
+                                    }
+                                    if (bodyString.isNullOrBlank() || candidateCode > bestVersionCode) {
+                                        bodyString = candidateBody
+                                        bestVersionCode = candidateCode
+                                    }
+                                }
                             }
-                            if (!bodyString.isNullOrBlank()) break
                         }
                     } catch (_: Exception) {
                         // Fallback to next candidate endpoint
