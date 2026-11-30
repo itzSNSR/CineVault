@@ -1,7 +1,7 @@
 {
-  "versionName": "4.8",
-  "versionCode": 14,
+  "versionName": "4.8.1",
+  "versionCode": 15,
   "forceUpdate": false,
-  "changelog": "\u2022 CineVault 4.8 by SNSR\n\u2022 Seek Lock fades with the playback controls and stays active while they are hidden\n\u2022 Downloads: persistent queue, resume, speed limits and a new download manager\n\u2022 More accurate episode and subtitle matching\n\u2022 Liquid-glass polish across details, live TV and settings\n\u2022 MovieBox, AniFam, Live TV, Cast, PiP and your saved data are unchanged",
-  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v4.8/CineVault.apk"
+  "changelog": "\u2022 Fixed MovieBox search\n\u2022 Fixed No Episodes Found in TV series\n\u2022 Improved season and episode detection\n\u2022 Improved provider compatibility and error handling\n\u2022 In-app update now shows download size, and can cancel and retry",
+  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v4.8.1/CineVault.apk"
 }
