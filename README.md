@@ -38,6 +38,14 @@ All trademarks, logos and copyrighted materials belong to their respective owner
 
 For copyright concerns or requests regarding third-party integrations, please contact the CineVault developer through [GitHub Issues](https://github.com/itzSNSR/CineVault/issues).
 
+### Content Removal Policy
+
+CineVault does not host or control third-party media servers. Upon receiving a valid copyright complaint, CineVault may remove or disable access to the reported content or provider within the application.
+
+Such removal does not delete the content from its original third-party source. Only the respective hosting service or content provider can remove it from their servers.
+
+For removal at the original source, please contact the respective provider directly.
+
 ---
 
 ## Features
