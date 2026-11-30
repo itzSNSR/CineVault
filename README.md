@@ -9,6 +9,37 @@
 
 ---
 
+## ⚠️ Important Disclaimer
+
+CineVault is an independent, open-source media client focused on providing a modern user interface, media playback experience and content discovery.
+
+### Third-Party Services
+
+- CineVault is not an OTT service or a content provider.
+- CineVault is not affiliated with, endorsed by or officially associated with any OTT platform or third-party provider.
+- External content, streaming infrastructure and provider backends are operated independently by their respective owners.
+- Third-party providers may be unofficial or unauthorized by copyright holders.
+- CineVault does not claim ownership of any movies, TV shows, anime, subtitles, posters or third-party content.
+
+### Original Third-Party Providers
+
+All credits for the respective external services belong to their original developers.
+
+- **MovieBox:** https://moviebox.ph/
+- **AniFam:** https://anifam.net/
+
+### Copyright and Responsible Usage
+
+CineVault is developed as an independent software development project focused on UI/UX and media playback technologies.
+
+Users should only access content they are legally authorized to view. We encourage everyone to support original creators and licensed streaming platforms.
+
+All trademarks, logos and copyrighted materials belong to their respective owners.
+
+For copyright concerns or requests regarding third-party integrations, please contact the CineVault developer through [GitHub Issues](https://github.com/itzSNSR/CineVault/issues).
+
+---
+
 ## Features
 
 - **Discover** — trending and popular movies and series in a scrollable, image-rich home feed
