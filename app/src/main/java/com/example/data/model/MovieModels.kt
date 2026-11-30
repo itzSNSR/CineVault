@@ -96,13 +96,27 @@ data class SubjectDetailResponse(
 @JsonClass(generateAdapter = true)
 data class SearchData(
     val list: List<MovieSubject> = emptyList(),
-    val items: List<MovieSubject> = emptyList()
+    val items: List<MovieSubject> = emptyList(),
+    val page: Int? = null,
+    val hasMore: Boolean? = null,
+    val total: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class SearchResponse(
     val code: Int = 200,
     val data: SearchData? = null
+)
+
+/**
+ * Search outcome that keeps the difference between "query matched nothing" and "the provider
+ * failed", plus the paging flag so the UI can stop requesting pages that do not exist.
+ */
+data class MovieSearchResult(
+    val items: List<MovieSubject> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val failed: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)

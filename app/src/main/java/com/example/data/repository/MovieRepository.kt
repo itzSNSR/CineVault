@@ -20,6 +20,11 @@ class MovieRepository(
     private val dao: MovieDao,
     private val prefs: PreferencesManager? = null
 ) {
+    private companion object {
+        /** Page size the search UI uses for its "load more" heuristic. */
+        const val SEARCH_PAGE_SIZE = 30
+    }
+
     // Room Databases operations
     val favorites: Flow<List<FavoriteEntity>> = dao.getAllFavorites()
     val history: Flow<List<HistoryEntity>> = dao.getAllHistory()
@@ -720,28 +725,40 @@ class MovieRepository(
     }
 
     suspend fun search(query: String, page: Int = 1): List<MovieSubject> = withContext(Dispatchers.IO) {
+        searchDetailed(query, page).items
+    }
+
+    /**
+     * Same search call as [search], but keeps the provider's paging/error information so the UI can
+     * distinguish "no matches for this query" from "the provider failed".
+     */
+    suspend fun searchDetailed(query: String, page: Int = 1): MovieSearchResult = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
-        if (cleanQuery.isBlank()) return@withContext emptyList()
+        if (cleanQuery.isBlank()) return@withContext MovieSearchResult(emptyList(), page, false, false)
         if (isAniFam) {
             try {
                 val browse = retryWithBackoff { aniFamApi.search(cleanQuery, page) }
-                browse.data.map { it.toMovieSubject() }
+                val items = browse.data.map { it.toMovieSubject() }
+                MovieSearchResult(items, page, items.size >= 10, false)
             } catch (e: Exception) {
-                emptyList()
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                MovieSearchResult(emptyList(), page, false, true)
             }
         } else {
             try {
                 val response = retryWithBackoff { api.search(cleanQuery, page, 30) }
-                val items = response.data?.let { data ->
-                    if (data.items.isNotEmpty()) data.items else data.list
-                } ?: emptyList()
-                if ((response.code == 200 || response.code == 0) && items.isNotEmpty()) {
-                    items
+                val data = response.data
+                val items = data?.let { if (it.items.isNotEmpty()) it.items else it.list } ?: emptyList()
+                if (response.code == 200 || response.code == 0) {
+                    val hasMore = data?.hasMore ?: (items.size >= SEARCH_PAGE_SIZE)
+                    MovieSearchResult(items, page, hasMore, false)
                 } else {
-                    emptyList()
+                    // An explicit provider failure code: report it instead of "no results".
+                    MovieSearchResult(emptyList(), page, false, true)
                 }
             } catch (e: Exception) {
-                emptyList()
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                MovieSearchResult(emptyList(), page, false, true)
             }
         }
     }

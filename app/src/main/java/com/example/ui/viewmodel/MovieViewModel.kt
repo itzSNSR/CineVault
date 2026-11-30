@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import com.example.data.download.*
 import com.example.data.local.aniFamHistory
@@ -539,7 +540,36 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     var isDownloadingUpdate by mutableStateOf(false)
     var updateDownloadProgress by mutableStateOf(0)
     var updateStatusMessage by mutableStateOf("")
+    var updateDownloadedBytes by mutableStateOf(0L)
+    var updateTotalBytes by mutableStateOf(0L)
+    var updateDownloadFailed by mutableStateOf(false)
     private var validatedUpdateApk: java.io.File? = null
+    private var updateDownloadJob: kotlinx.coroutines.Job? = null
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 MB"
+        if (bytes < 1024L * 1024L) return String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+        return String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+
+    /** Human readable "12.3 MB / 7.5 MB" style transfer counter for the update dialog. */
+    fun updateTransferLabel(): String {
+        val done = updateDownloadedBytes
+        val total = updateTotalBytes
+        if (done <= 0L) return ""
+        return if (total > 0L) "${formatBytes(done)} / ${formatBytes(total)}" else formatBytes(done)
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        isDownloadingUpdate = false
+        updateDownloadProgress = 0
+        updateDownloadedBytes = 0L
+        updateTotalBytes = 0L
+        updateDownloadFailed = false
+        updateStatusMessage = ""
+    }
 
     init {
         com.example.data.download.DownloadPreferences.load(application)
@@ -712,9 +742,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
         isDownloadingUpdate = true
         updateDownloadProgress = 0
+        updateDownloadedBytes = 0L
+        updateTotalBytes = 0L
+        updateDownloadFailed = false
         updateStatusMessage = "Connecting..."
 
-        viewModelScope.launch(Dispatchers.IO) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch(Dispatchers.IO) {
             var response: okhttp3.Response? = null
             try {
                 val client = okhttp3.OkHttpClient.Builder()
@@ -733,6 +767,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 if (!response.isSuccessful) {
                     withContext(Dispatchers.Main) {
                         isDownloadingUpdate = false
+                        updateDownloadFailed = true
+                        updateStatusMessage = ""
                         Toast.makeText(context, "Download failed: HTTP ${response.code}", Toast.LENGTH_SHORT).show()
                     }
                     return@launch
@@ -746,19 +782,32 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 partialFile.delete()
                 apkFile.delete()
 
+                withContext(Dispatchers.Main) {
+                    updateTotalBytes = if (contentLength > 0L) contentLength else 0L
+                    updateStatusMessage = "Starting download"
+                }
+
                 val buffer = ByteArray(8 * 1024)
                 var bytesRead: Int
                 var totalBytesRead: Long = 0
                 body.byteStream().use { inputStream ->
                     java.io.FileOutputStream(partialFile).use { outputStream ->
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                            if (!isActive) throw kotlinx.coroutines.CancellationException("Update download cancelled")
                             outputStream.write(buffer, 0, bytesRead)
                             totalBytesRead += bytesRead
                             if (contentLength > 0) {
                                 val progress = ((totalBytesRead * 100) / contentLength).coerceIn(0, 100).toInt()
                                 withContext(Dispatchers.Main) {
                                     updateDownloadProgress = progress
+                                    updateDownloadedBytes = totalBytesRead
+                                    updateTotalBytes = contentLength
                                     updateStatusMessage = "$progress%"
+                                }
+                            } else {
+                                withContext(Dispatchers.Main) {
+                                    updateDownloadedBytes = totalBytesRead
+                                    updateStatusMessage = "Downloading ${formatBytes(totalBytesRead)}"
                                 }
                             }
                         }
@@ -783,12 +832,28 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     validatedUpdateApk = apkFile
                     isDownloadingUpdate = false
-                    updateStatusMessage = "Ready to install"
+                    updateDownloadFailed = false
+                    updateDownloadProgress = 100
+                    updateDownloadedBytes = totalBytesRead
+                    updateTotalBytes = totalBytesRead
+                    updateStatusMessage = "Verified · ready to install"
                     installApk(context, apkFile)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                try { java.io.File(context.externalCacheDir ?: context.cacheDir, "update.apk.partial").delete() } catch (_: Exception) {}
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    isDownloadingUpdate = false
+                    updateDownloadProgress = 0
+                    updateDownloadedBytes = 0L
+                    updateTotalBytes = 0L
+                    updateDownloadFailed = false
+                    updateStatusMessage = ""
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isDownloadingUpdate = false
+                    updateDownloadFailed = true
+                    updateStatusMessage = ""
                     Toast.makeText(context, "Update download failed: ${e.message ?: "Check your internet connection."}", Toast.LENGTH_LONG).show()
                 }
             } finally {
@@ -1908,6 +1973,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     var canSearchLoadMore by mutableStateOf(true)
         private set
 
+    /** True when the last search failed at the provider instead of simply matching nothing. */
+    var searchFailed by mutableStateOf(false)
+        private set
+
     private var searchJob: kotlinx.coroutines.Job? = null
 
     fun searchMovies(query: String, immediate: Boolean = false) {
@@ -1915,6 +1984,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         searchQuery = query
         searchPage = 1
         canSearchLoadMore = true
+        searchFailed = false
         searchJob?.cancel()
 
         if (query.isBlank()) {
@@ -1924,21 +1994,35 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        isSearching = true
+
         searchJob = viewModelScope.launch {
             if (!immediate) {
                 kotlinx.coroutines.delay(350)
             }
-            isSearching = true
+            // Capture this job so a superseded search can never overwrite the state of the
+            // query that replaced it (that caused stale rows and a stuck spinner).
+            val self = coroutineContext[kotlinx.coroutines.Job]
             try {
                 loadSearchSuggestions(query)
-                val results = repository.search(query, 1)
-                _searchResults.value = results
-                canSearchLoadMore = results.size >= 10
+                val result = repository.searchDetailed(query, 1)
+                if (self != null && !self.isActive) return@launch
+                if (searchQuery != query) return@launch
+                _searchResults.value = result.items
+                searchFailed = result.failed
+                canSearchLoadMore = !result.failed && result.hasMore
             } catch (_: kotlinx.coroutines.CancellationException) {
+                // A newer query owns the state now; leave everything untouched.
             } catch (e: Exception) {
-                _searchResults.value = emptyList()
+                if (searchQuery == query) {
+                    _searchResults.value = emptyList()
+                    searchFailed = true
+                    canSearchLoadMore = false
+                }
             } finally {
-                isSearching = false
+                if (self == null || self.isActive) {
+                    if (searchQuery == query) isSearching = false
+                }
             }
         }
     }
@@ -1950,20 +2034,25 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val nextPage = searchPage + 1
-                val more = repository.search(query, nextPage)
-                if (more.isNotEmpty()) {
+                val result = repository.searchDetailed(query, nextPage)
+                if (query != searchQuery) return@launch
+                searchFailed = result.failed
+                if (result.failed) {
+                    canSearchLoadMore = true
+                } else if (result.items.isNotEmpty()) {
                     searchPage = nextPage
                     val current = _searchResults.value.toMutableList()
                     val existingIds = current.map { it.id }.toSet()
-                    val filtered = more.filter { !existingIds.contains(it.id) }
+                    val filtered = result.items.filter { !existingIds.contains(it.id) }
                     if (filtered.isNotEmpty()) {
                         current.addAll(filtered)
                         _searchResults.value = current
                     }
-                    canSearchLoadMore = more.size >= 10
+                    canSearchLoadMore = result.hasMore
                 } else {
                     canSearchLoadMore = false
                 }
+            } catch (_: kotlinx.coroutines.CancellationException) {
             } catch (_: Exception) {
                 canSearchLoadMore = false
             } finally {

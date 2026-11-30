@@ -158,11 +158,14 @@ class MovieBoxSignatureInterceptor(private val prefs: PreferencesManager) : Inte
             if (fullPath.contains("wefeed-mobile-bff/subject-api/search") || fullPath.endsWith("search")) {
                 val q = originalUrl.queryParameter("keyword") ?: originalUrl.queryParameter("q") ?: ""
                 val page = originalUrl.queryParameter("page") ?: "1"
+                // Forward the requested page size instead of dropping it: the paging heuristic in
+                // the UI compares the returned count against the page size it asked for.
+                val pageSize = originalUrl.queryParameter("pageSize") ?: originalUrl.queryParameter("perPage") ?: "20"
                 newUrlBuilder.encodedPath("/search")
                     .setQueryParameter("q", q)
                     .setQueryParameter("keyword", q)
                     .setQueryParameter("page", page)
-                    .removeAllQueryParameters("pageSize")
+                    .setQueryParameter("pageSize", pageSize)
             } else if (fullPath.contains("wefeed-mobile-bff/subject-api/get") || fullPath.endsWith("get")) {
                 val subjectId = originalUrl.queryParameter("subjectId") ?: ""
                 newUrlBuilder.encodedPath("/detail/$subjectId")
@@ -513,11 +516,18 @@ fun rewriteSearchJson(jsonStr: String): String {
     val mapAdapter = moshi.adapter(Map::class.java)
     val parsed = mapAdapter.fromJson(jsonStr) as? Map<String, Any?> ?: return jsonStr
     val mutableParsed = parsed.toMutableMap()
-    
-    // Change code to 200 to satisfy client checks
-    mutableParsed["code"] = 200
-    mutableParsed["message"] = "success"
-    
+
+    // Only a genuinely successful payload is rewritten to the client's success code. Provider
+    // failures (502 / 441 / business error codes) are passed through untouched so the repository
+    // and the UI can tell "provider is down" apart from "no matches for this query".
+    val providerCode = (mutableParsed["code"] as? Number)?.toInt()
+        ?: mutableParsed["code"]?.toString()?.toDoubleOrNull()?.toInt()
+
+    if (providerCode == null || providerCode == 0 || providerCode == 1 || providerCode == 200) {
+        mutableParsed["code"] = 200
+        mutableParsed["message"] = "success"
+    }
+
     return mapAdapter.toJson(mutableParsed)
 }
 
@@ -562,10 +572,11 @@ fun rewriteDetailJson(jsonStr: String, subjectId: String, mockHost: String): Str
     
     if (isTvShow) {
         try {
-            // We make a synchronous HTTP request to fetch episodes from the mock server
+            // The local server performs signed upstream calls (season-info) on a cold start, so a
+            // 5s cap was cutting the response off and leaving shows with "No Episodes Found".
             val client = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             
             // Build the URL for the /episodes/{series_id} endpoint
@@ -603,6 +614,11 @@ fun rewriteDetailJson(jsonStr: String, subjectId: String, mockHost: String): Str
                                         "stillPath" to (ep["stillPath"] ?: "")
                                     ))
                                 }
+                                // Keep the provider order stable and drop duplicate episode numbers.
+                                val normalizedEpisodes = episodeList
+                                    .distinctBy { (it["episode"] as? Int) ?: 0 }
+                                    .sortedBy { (it["episode"] as? Int) ?: 0 }
+
                                 val resEpCounts = (s["resolutionEpCounts"] as? Map<*, *>)?.mapNotNull { (k, v) ->
                                     val key = k?.toString() ?: return@mapNotNull null
                                     val count = (v as? Number)?.toInt() ?: v?.toString()?.toIntOrNull() ?: 0
@@ -620,18 +636,36 @@ fun rewriteDetailJson(jsonStr: String, subjectId: String, mockHost: String): Str
                                 } ?: emptyList()
                                 seasonList.add(mapOf<String, Any?>(
                                     "season" to seasonNumber,
-                                    "episodeList" to episodeList,
+                                    "episodeList" to normalizedEpisodes,
                                     "resolutions" to resList,
                                     "resolutionEpCounts" to resEpCounts
                                 ))
                             }
                         }
-                        mutableData["seasonList"] = seasonList
+
+                        // Mirror the provider order: seasons ascending, empty ones dropped.
+                        val usableSeasons = seasonList
+                            .filter { ((it["episodeList"] as? List<*>)?.isNotEmpty() == true) }
+                            .sortedBy { (it["season"] as? Int) ?: 1 }
+
+                        if (usableSeasons.isNotEmpty()) {
+                            mutableData["seasonList"] = usableSeasons
+
+                            // Detail payloads often report episodeCount 0, so trust the real
+                            // season-info numbers instead of the detail field.
+                            val firstCount = (usableSeasons.firstOrNull()?.get("episodeList") as? List<*>)?.size ?: 0
+                            if (firstCount > 0) mutableData["totalEpisode"] = firstCount
+                            mutableData["totalSeasons"] = usableSeasons.size
+                        } else {
+                            android.util.Log.w("MovieBoxApi", "No usable seasons for $subjectId")
+                        }
                     }
                 }
+            } else {
+                android.util.Log.w("MovieBoxApi", "Episode lookup returned HTTP ${response.code} for $subjectId")
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.w("MovieBoxApi", "Episode lookup failed for $subjectId: ${e.message}")
         }
     }
     

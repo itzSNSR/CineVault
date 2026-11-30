@@ -1265,51 +1265,102 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                 }
 
                 path == "/search" || path == "/wefeed-mobile-bff/subject-api/search" -> {
-                    val q = qParams["keyword"] ?: qParams["q"] ?: ""
-                    val page = qParams["page"]?.toIntOrNull() ?: 1
-                    try {
-                        val allRawItems = mutableListOf<Map<String, Any?>>()
-                        val startSubPage = (page - 1) * 4 + 1
-                        val endSubPage = startSubPage + 3
+                    val q = (qParams["keyword"] ?: qParams["q"] ?: "").trim()
 
-                        val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
-                        val futures = (startSubPage..endSubPage).map { p ->
-                            executor.submit(java.util.concurrent.Callable {
-                                try {
-                                    val payload = mapOf("keyword" to q, "page" to p, "pageSize" to 20)
-                                    val raw = makeOfficialRequest("POST", "/wefeed-mobile-bff/subject-api/search", emptyMap(), toJsonString(payload))
-                                    val respMap = parseJsonToMap(raw)
-                                    val dMap = respMap["data"] as? Map<String, Any?>
-                                    ((dMap?.get("items") ?: dMap?.get("list") ?: dMap?.get("subjects")) as? List<Map<String, Any?>>) ?: emptyList()
-                                } catch (_: Exception) {
-                                    emptyList<Map<String, Any?>>()
+                    val page = (qParams["page"]?.toIntOrNull() ?: 1).coerceAtLeast(1)
+
+                    // Respect the caller's page size (the reference caps at 40) so that
+                    // "load more" paging stays aligned with what the provider returns.
+                    val pageSize = (qParams["pageSize"]?.toIntOrNull() ?: qParams["perPage"]?.toIntOrNull() ?: 20).coerceIn(1, 40)
+
+                    if (q.isEmpty()) {
+                        // An empty query is not an error: the client just clears results.
+                        Pair(200, toJsonString(mapOf("code" to 0, "data" to mapOf("items" to emptyList<Map<String, Any?>>(), "list" to emptyList<Map<String, Any?>>(), "page" to page, "hasMore" to false, "total" to 0)))) 
+                    } else {
+                        try {
+                            val payload = mapOf("keyword" to q, "page" to page, "pageSize" to pageSize)
+
+                            val raw = makeOfficialRequest("POST", "/wefeed-mobile-bff/subject-api/search", emptyMap(), toJsonString(payload))
+
+                            val respMap = parseJsonToMap(raw)
+
+                            val code = respMap["code"]?.toString()?.let { toNumericIntOrNull(it) }
+
+                            // The provider answers 0/1 for success; anything else is a real failure and
+                            // must not be reported to the client as an empty result set.
+                            if (code != null && code != 0 && code != 1 && code != 200) {
+                                val reason = respMap["message"]?.toString() ?: respMap["reason"]?.toString() ?: "code $code"
+
+                                Log.w("LocalMovieBoxServer", "Search provider error for '$q': $reason")
+
+                                Pair(502, toJsonString(mapOf("code" to 502, "message" to "Search provider unavailable")))
+                            } else {
+                                val data = respMap["data"]
+
+                                val dMap = data as? Map<*, *>
+
+                                // Mirror the reference `cardsFrom`: try each known pool and keep the
+                                // first one that actually yields cards, unwrapping `entry.items` and
+                                // `entry.subject` shapes along the way.
+                                val pools = listOf(dMap?.get("list"), dMap?.get("items"), dMap?.get("subjects"), dMap?.get("sections"), if (data is List<*>) data else null)
+
+                                val rawItems = mutableListOf<Map<String, Any?>>()
+
+                                for (pool in pools) {
+                                    if (pool !is List<*>) continue
+
+                                    for (entry in pool) {
+                                        val item = entry as? Map<*, *> ?: continue
+
+                                        val nested = item["items"] as? List<*>
+
+                                        if (nested != null) {
+                                            for (child in nested) {
+                                                val card = child as? Map<*, *> ?: continue
+
+                                                rawItems.add(card["subject"] as? Map<String, Any?> ?: card.toMapOfAny())
+                                            }
+                                        } else {
+                                            rawItems.add(item["subject"] as? Map<String, Any?> ?: item.toMapOfAny())
+                                        }
+                                    }
+
+                                    if (rawItems.isNotEmpty()) break
                                 }
-                            })
-                        }
-                        futures.forEach { fut ->
-                            try {
-                                allRawItems.addAll(fut.get())
-                            } catch (_: Exception) {}
-                        }
-                        executor.shutdown()
 
-                        val mapped = allRawItems.mapNotNull { mapItem(it) }
-                        val distinctMapped = mapped.distinctBy { it["id"] ?: it["subjectId"] }
-                        val responseBody = mapOf(
-                            "code" to 0,
-                            "data" to mapOf(
-                                "items" to distinctMapped,
-                                "list" to distinctMapped
-                            )
-                        )
-                        Pair(200, toJsonString(responseBody))
-                    } catch (e: Exception) {
-                        Log.e("LocalMovieBoxServer", "Search error: ${e.message}")
-                        val responseBody = mapOf(
-                            "code" to 0,
-                            "data" to mapOf("items" to emptyList<Map<String, Any?>>(), "list" to emptyList<Map<String, Any?>>())
-                        )
-                        Pair(200, toJsonString(responseBody))
+                                val mapped = rawItems.mapNotNull { mapItem(it) }
+
+                                val distinct = mapped.distinctBy { it["id"]?.toString() ?: it["subjectId"]?.toString() ?: "" }
+
+                                // Pager metadata from the provider decides whether another page exists.
+                                val pager = dMap?.get("pager") as? Map<*, *>
+
+                                val pagerHasMore = pager?.get("hasMore")?.toString()?.toBooleanStrictOrNull()
+
+                                val pagerTotal = pager?.get("totalCount")?.toString()?.let { toNumericIntOrNull(it) }
+
+                                val hasMore = pagerHasMore ?: (distinct.size >= pageSize)
+
+                                val total = pagerTotal ?: distinct.size
+
+                                val responseBody = mapOf(
+                                    "code" to 0,
+                                    "data" to mapOf(
+                                        "items" to distinct,
+                                        "list" to distinct,
+                                        "page" to page,
+                                        "hasMore" to hasMore,
+                                        "total" to total
+                                    )
+                                )
+
+                                Pair(200, toJsonString(responseBody))
+                            }
+                        } catch (e: Exception) {
+                            Log.e("LocalMovieBoxServer", "Search error for '$q': ${e.message}")
+
+                            Pair(502, toJsonString(mapOf("code" to 502, "message" to "Search provider unavailable")))
+                        }
                     }
                 }
 
@@ -1656,155 +1707,176 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         val responseMap = parseJsonToMap(rawResponse)
 
-                        val data = responseMap["data"] as? Map<String, Any?> ?: responseMap
+                        val code = responseMap["code"]?.toString()?.let { toNumericIntOrNull(it) }
 
-                        val rawSeasons = data["seasons"] as? List<Map<String, Any?>> ?: data["seasonList"] as? List<Map<String, Any?>> ?: data["list"] as? List<Map<String, Any?>> ?: emptyList()
+                        // Accept the provider's success codes only; anything else is an upstream
+                        // failure and must be surfaced instead of looking like "no episodes".
+                        if (code != null && code != 0 && code != 1 && code != 200) {
+                            Log.w("LocalMovieBoxServer", "Season-info rejected for $seriesId with code $code")
 
-                        val mappedSeasons = mutableListOf<Map<String, Any?>>()
+                            Pair(502, toJsonString(mapOf("code" to 502, "message" to "Episode data unavailable")))
+                        } else {
+                            val data = responseMap["data"] as? Map<String, Any?> ?: responseMap
 
-                        for (sRaw in rawSeasons) {
-                            val num = sRaw["se"] ?: sRaw["seasonNumber"] ?: 1
+                            val rawSeasons = (data["seasons"] ?: data["seasonList"] ?: data["list"]) as? List<*>
 
-                            val eps = mutableListOf<Map<String, Any?>>()
+                            val mappedSeasons = mutableListOf<Map<String, Any?>>()
 
-                            val pool = when {
-                                sRaw["allEp"] != null -> sRaw["allEp"]
+                            if (rawSeasons != null) {
+                                for (entry in rawSeasons) {
+                                    val sRaw = entry as? Map<*, *> ?: continue
 
-                                sRaw["epList"] != null -> sRaw["epList"]
+                                    val num = (sRaw["se"] ?: sRaw["seasonNumber"] ?: sRaw["season"])?.toString()?.let { toNumericIntOrNull(it) } ?: 1
 
-                                sRaw["episodeList"] != null -> sRaw["episodeList"]
+                                    // Same pool priority as the reference `episodePool`.
+                                    val pool = when {
+                                        sRaw["allEp"] != null -> sRaw["allEp"]
 
-                                sRaw["episodes"] != null -> sRaw["episodes"]
+                                        sRaw["epList"] != null -> sRaw["epList"]
 
-                                sRaw["list"] != null -> sRaw["list"]
+                                        sRaw["episodeList"] != null -> sRaw["episodeList"]
 
-                                sRaw["items"] != null -> sRaw["items"]
+                                        sRaw["episodes"] != null -> sRaw["episodes"]
 
-                                else -> null
+                                        sRaw["list"] != null -> sRaw["list"]
 
-                            }
+                                        sRaw["items"] != null -> sRaw["items"]
 
-                            if (pool is String) {
-                                pool.split(",").forEach { eNum ->
-
-                                    if (eNum.isNotEmpty()) {
-                                        eps.add(mapOf("episodeNumber" to eNum, "title" to "Episode $eNum", "id" to "${seriesId}_${num}_${eNum}"))
-
+                                        else -> null
                                     }
 
-                                }
+                                    val perEpisodeMeta = mutableMapOf<Int, Map<String, Any?>>()
 
-                            } else if (pool is List<*>) {
-                                for (item in pool) {
-                                    if (item is Map<*, *>) {
-                                        val en = item["ep"] ?: item["episodeNumber"] ?: item["episode_number"]
+                                    when (pool) {
+                                        is String -> {
+                                            pool.split(",").forEach { token ->
+                                                val eNum = toNumericIntOrNull(token) ?: return@forEach
 
-                                        if (en != null) {
-                                            eps.add(mapOf("episodeNumber" to en.toString(), "title" to (item["title"] ?: "Episode $en"), "id" to "${seriesId}_${num}_${en}"))
-
+                                                if (eNum > 0) perEpisodeMeta.putIfAbsent(eNum, emptyMap())
+                                            }
                                         }
 
-                                    } else if (item != null) {
-                                        eps.add(mapOf("episodeNumber" to item.toString(), "title" to "Episode $item", "id" to "${seriesId}_${num}_${item}"))
+                                        is List<*> -> {
+                                            for (item in pool) {
+                                                if (item is Map<*, *>) {
+                                                    val eNum = (item["ep"] ?: item["episodeNumber"] ?: item["episode_number"] ?: item["episode"])?.toString()?.let { toNumericIntOrNull(it) } ?: continue
 
+                                                    if (eNum > 0) {
+                                                        perEpisodeMeta[eNum] = mapOf(
+                                                            "title" to (item["title"] ?: item["name"]).toString().takeIf { item["title"] != null || item["name"] != null },
+                                                            "duration" to (item["duration"] ?: item["runtime"])?.toString(),
+                                                            "stillPath" to item["stillPath"]?.toString()
+                                                        ).filterValues { it != null }
+                                                    }
+                                                } else if (item != null) {
+                                                    val eNum = toNumericIntOrNull(item.toString()) ?: continue
+
+                                                    if (eNum > 0) perEpisodeMeta.putIfAbsent(eNum, emptyMap())
+                                                }
+                                            }
+                                        }
                                     }
 
-                                }
+                                    // Without an explicit list the provider only tells us how many
+                                    // episodes exist; never invent availability beyond that count.
+                                    if (perEpisodeMeta.isEmpty()) {
+                                        val maxEpVal = (sRaw["maxEp"] ?: sRaw["max_ep"])?.toString()?.let { toNumericIntOrNull(it) } ?: 0
 
-                            }
+                                        val counts = (sRaw["resolutionEpCounts"] ?: sRaw["resEpCounts"]) as? Map<*, *>
 
-                            if (eps.isEmpty()) {
-                                val maxEpVal = sRaw["maxEp"] ?: sRaw["max_ep"] ?: 0
+                                        val countMax = counts?.values?.mapNotNull { toNumericIntOrNull(it?.toString()) }?.maxOrNull() ?: 0
 
-                                val maxEp = maxEpVal.toString().toDoubleOrNull()?.toInt() ?: 0
+                                        val resolutionMax = (sRaw["resolutions"] as? List<*>)?.mapNotNull { value ->
+                                            val r = value as? Map<*, *> ?: return@mapNotNull null
 
-                                if (maxEp > 0) {
-                                    for (i in 1..maxEp) {
-                                        eps.add(mapOf("episodeNumber" to i.toString(), "title" to "Episode $i", "id" to "${seriesId}_${num}_${i}"))
+                                            (r["epNum"] ?: r["episodeCount"])?.toString()?.let { toNumericIntOrNull(it) }
+                                        }?.maxOrNull() ?: 0
 
+                                        val maxEp = maxOf(maxEpVal, countMax, resolutionMax).coerceAtMost(400)
+
+                                        for (i in 1..maxEp) {
+                                            perEpisodeMeta.putIfAbsent(i, emptyMap())
+                                        }
                                     }
 
-                                }
+                                    if (perEpisodeMeta.isEmpty()) continue
 
-                            }
+                                    val resEpCounts = mutableMapOf<String, Int>()
 
-                            if (eps.isNotEmpty()) {
-                                val resEpCounts = mutableMapOf<String, Int>()
-                                val resRaw = (sRaw["resolutions"] as? List<*>)?.mapNotNull { r ->
-                                    if (r is Map<*, *>) {
-                                        val resVal = (r["resolution"] as? Number)?.toInt() ?: r["resolution"]?.toString()?.toIntOrNull()
-                                        val epVal = (r["epNum"] as? Number)?.toInt() ?: r["epNum"]?.toString()?.toIntOrNull() ?: 0
-                                        if (resVal != null) {
-                                            resEpCounts[resVal.toString()] = epVal
+                                    val resRaw = (sRaw["resolutions"] as? List<*>)?.mapNotNull { r ->
+                                        if (r is Map<*, *>) {
+                                            val resVal = (r["resolution"] as? Number)?.toInt() ?: r["resolution"]?.toString()?.toIntOrNull()
+
+                                            if (resVal == null) return@mapNotNull null
+
+                                            resEpCounts[resVal.toString()] = (r["epNum"] ?: r["episodeCount"])?.toString()?.let { toNumericIntOrNull(it) } ?: 0
+
                                             resVal
-                                        } else null
-                                    } else if (r is Number) {
-                                        r.toInt()
-                                    } else {
-                                        r?.toString()?.toIntOrNull()
-                                    }
-                                } ?: emptyList()
-                                mappedSeasons.add(mapOf(
-                                    "seasonNumber" to num,
-                                    "episodes" to eps,
-                                    "resolutions" to resRaw,
-                                    "resolutionEpCounts" to resEpCounts
-                                ))
+                                        } else if (r is Number) {
+                                            r.toInt()
+                                        } else {
+                                            r?.toString()?.toIntOrNull()
+                                        }
+                                    } ?: emptyList()
 
+                                    // Resolutions can also arrive as a map of label -> episode count.
+                                    (sRaw["resolutionEpCounts"] ?: sRaw["resEpCounts"])?.let { raw ->
+                                        if (raw is Map<*, *> && resEpCounts.isEmpty()) {
+                                            for ((key, value) in raw) {
+                                                val label = key?.toString() ?: continue
+
+                                                val count = toNumericIntOrNull(value?.toString()) ?: continue
+
+                                                resEpCounts[label] = count
+                                            }
+                                        }
+                                    }
+
+                                    val episodes = perEpisodeMeta.keys.sorted().map { eNum ->
+                                        val meta = perEpisodeMeta[eNum] ?: emptyMap()
+
+                                        mapOf(
+                                            "episode" to eNum,
+                                            "episodeNumber" to eNum,
+                                            "title" to (meta["title"] ?: "Episode $eNum"),
+                                            "duration" to (meta["duration"] ?: ""),
+                                            "stillPath" to (meta["stillPath"] ?: ""),
+                                            "id" to "${seriesId}_${num}_${eNum}"
+                                        )
+                                    }
+
+                                    mappedSeasons.add(mapOf(
+                                        "seasonNumber" to num,
+                                        "season" to num,
+                                        "episodes" to episodes,
+                                        "resolutions" to resRaw,
+                                        "resolutionEpCounts" to resEpCounts
+                                    ))
+                                }
                             }
 
-                        }
+                            if (mappedSeasons.isEmpty()) {
+                                Log.w("LocalMovieBoxServer", "season-info returned no usable seasons for $seriesId")
 
-                        if (mappedSeasons.isEmpty()) {
-                            throw Exception("No seasons from official API")
+                                Pair(502, toJsonString(mapOf("code" to 502, "message" to "Episode data unavailable")))
+                            } else {
+                                mappedSeasons.sortBy { (it["seasonNumber"] as? Int) ?: 1 }
 
-                        }
-
-                        val responseBody = mapOf(
-
-                            "code" to 0,
-
-                            "data" to mapOf("seasons" to mappedSeasons)
-
-                        )
-
-                        Pair(200, toJsonString(responseBody))
-
-                    } catch (e: Exception) {
-                        Log.w("LocalMovieBoxServer", "Episodes fallback triggered: ${e.message}")
-
-                        val mappedSeasons = listOf(
-
-                            mapOf(
-
-                                "seasonNumber" to 1,
-
-                                "episodes" to listOf(
-
-                                    mapOf("episodeNumber" to "1", "title" to "Pilot", "id" to "${seriesId}_1_1"),
-
-                                    mapOf("episodeNumber" to "2", "title" to "The Beginning", "id" to "${seriesId}_1_2"),
-
-                                    mapOf("episodeNumber" to "3", "title" to "Into the Dark", "id" to "${seriesId}_1_3")
-
+                                val responseBody = mapOf(
+                                    "code" to 0,
+                                    "data" to mapOf(
+                                        "seasons" to mappedSeasons
+                                    )
                                 )
 
-                            )
+                                Pair(200, toJsonString(responseBody))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("LocalMovieBoxServer", "Episodes lookup failed for $seriesId: ${e.message}")
 
-                        )
-
-                        val responseBody = mapOf(
-
-                            "code" to 0,
-
-                            "data" to mapOf("seasons" to mappedSeasons)
-
-                        )
-
-                        Pair(200, toJsonString(responseBody))
-
+                        Pair(502, toJsonString(mapOf("code" to 502, "message" to "Episode data unavailable")))
                     }
-
                 }
 
                 path.startsWith("/stream/") -> {
@@ -3719,7 +3791,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         }
 
-        if (isCacheable && resBody.isNotEmpty() && !resBody.contains("Internal Server Error") && !resBody.contains("JWT token has expired")) {
+        if (isCacheable && isCacheableResponse(resBody)) {
             val now = System.currentTimeMillis()
 
             responseCache[cacheKey] = Pair(now, resBody)
@@ -3734,6 +3806,27 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         return resBody
 
+    }
+
+    /**
+     * Only successful provider payloads may enter the short-lived response cache. Storing an
+     * auth failure or a business error would keep poisoning search/detail/episode requests until
+     * the TTL expires, which is exactly what made "no results" sticky in the app.
+     */
+    private fun isCacheableResponse(resBody: String): Boolean {
+        if (resBody.isEmpty()) return false
+
+        if (resBody.contains("Internal Server Error")) return false
+
+        if (resBody.contains("JWT token has expired")) return false
+
+        val code = try {
+            parseJsonToMap(resBody)["code"]?.toString()?.let { toNumericIntOrNull(it) }
+        } catch (_: Exception) {
+            null
+        }
+
+        return code == null || code == 0 || code == 1 || code == 200
     }
 
     private fun isTokenExpired(jwt: String?): Boolean {
@@ -3805,10 +3898,12 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                 }
 
-                android.util.Log.i("LocalMovieBoxServer", "Successfully bootstrapped dynamic visitor token: $token")
+                android.util.Log.i("LocalMovieBoxServer", "Successfully bootstrapped a dynamic visitor token")
 
             } else {
-                android.util.Log.e("LocalMovieBoxServer", "visitor-login did not return a token: $rawResponse")
+                val reason = map["message"]?.toString() ?: map["reason"]?.toString() ?: "unknown"
+
+                android.util.Log.e("LocalMovieBoxServer", "visitor-login did not return a token: $reason")
 
             }
 
@@ -4066,6 +4161,20 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
         }
 
     }
+
+    /** Numbers arrive as Int, Long, Double or String depending on the provider payload. */
+    private fun toNumericIntOrNull(value: String?): Int? {
+        val trimmed = value?.trim() ?: return null
+
+        if (trimmed.isEmpty()) return null
+
+        trimmed.toIntOrNull()?.let { return it }
+
+        return trimmed.toDoubleOrNull()?.toInt()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<*, *>.toMapOfAny(): Map<String, Any?> = this as Map<String, Any?>
 
     private fun parseJsonToMap(jsonStr: String): Map<String, Any?> {
         if (jsonStr.trim().isEmpty()) return emptyMap()

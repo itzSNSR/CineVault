@@ -18,8 +18,8 @@ android {
     applicationId = "app.cinevault.classic"
     minSdk = 24
     targetSdk = 36
-    versionCode = 14
-    versionName = "4.8"
+    versionCode = 15
+    versionName = "4.8.1"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")

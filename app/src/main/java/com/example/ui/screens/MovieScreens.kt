@@ -793,7 +793,10 @@ fun ForceUpdateFullScreen(
     isDownloading: Boolean,
     progress: Int,
     statusText: String,
+    transferLabel: String,
+    isDownloadFailed: Boolean,
     onUpdateClick: () -> Unit,
+    onCancelClick: () -> Unit,
     onGoToDownloads: () -> Unit
 ) {
     Box(
@@ -875,11 +878,41 @@ fun ForceUpdateFullScreen(
                         trackColor = Color(0xFF333338)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (statusText.isNotEmpty()) "Downloading: $statusText" else "Downloading update...",
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (statusText.isNotEmpty()) "Downloading: $statusText" else "Downloading update...",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                        if (transferLabel.isNotEmpty()) {
+                            Text(
+                                text = transferLabel,
+                                color = TextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onCancelClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFF3A3B40))
+                    ) {
+                        Text(
+                            text = "Cancel download",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             } else {
                 Button(
@@ -891,17 +924,28 @@ fun ForceUpdateFullScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Download,
-                        contentDescription = "Download",
+                        imageVector = if (isDownloadFailed) Icons.Filled.Refresh else Icons.Filled.Download,
+                        contentDescription = if (isDownloadFailed) "Retry" else "Download",
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Update Now",
+                        text = if (isDownloadFailed) "Retry Update" else "Update Now",
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (isDownloadFailed) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "The update could not be downloaded. Check your connection and try again.",
+                        color = Color(0xFFE57373),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 16.sp
                     )
                 }
 
@@ -940,7 +984,10 @@ fun AppUpdateDialog(
     isDownloading: Boolean,
     progress: Int,
     statusText: String,
+    transferLabel: String,
+    isDownloadFailed: Boolean,
     onUpdateClick: () -> Unit,
+    onCancelClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
     androidx.compose.ui.window.Dialog(
@@ -1044,11 +1091,41 @@ fun AppUpdateDialog(
                             trackColor = Color(0xFF333338)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = if (statusText.isNotEmpty()) "Downloading: $statusText" else "Downloading update...",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (statusText.isNotEmpty()) "Downloading: $statusText" else "Downloading update...",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            if (transferLabel.isNotEmpty()) {
+                                Text(
+                                    text = transferLabel,
+                                    color = TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onCancelClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFF3A3B40))
+                        ) {
+                            Text(
+                                text = "Cancel download",
+                                color = TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 } else {
                     Button(
@@ -1060,17 +1137,28 @@ fun AppUpdateDialog(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA2DE))
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = "Download",
+                            imageVector = if (isDownloadFailed) Icons.Filled.Refresh else Icons.Filled.Download,
+                            contentDescription = if (isDownloadFailed) "Retry" else "Download",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Download & Install",
+                            text = if (isDownloadFailed) "Retry Download" else "Download & Install",
                             color = Color.White,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (isDownloadFailed) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "The update could not be downloaded. Check your connection and try again.",
+                            color = Color(0xFFE57373),
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 16.sp
                         )
                     }
 
@@ -1298,8 +1386,13 @@ fun MainContent(viewModel: MovieViewModel) {
                         isDownloading = viewModel.isDownloadingUpdate,
                         progress = viewModel.updateDownloadProgress,
                         statusText = viewModel.updateStatusMessage,
+                        transferLabel = viewModel.updateTransferLabel(),
+                        isDownloadFailed = viewModel.updateDownloadFailed,
                         onUpdateClick = {
                             viewModel.downloadAndInstallUpdate(context, updateInfo.downloadUrl)
+                        },
+                        onCancelClick = {
+                            viewModel.cancelUpdateDownload()
                         },
                         onGoToDownloads = {
                             activeTab = "download"
@@ -1312,8 +1405,13 @@ fun MainContent(viewModel: MovieViewModel) {
                     isDownloading = viewModel.isDownloadingUpdate,
                     progress = viewModel.updateDownloadProgress,
                     statusText = viewModel.updateStatusMessage,
+                    transferLabel = viewModel.updateTransferLabel(),
+                    isDownloadFailed = viewModel.updateDownloadFailed,
                     onUpdateClick = {
                         viewModel.downloadAndInstallUpdate(context, updateInfo.downloadUrl)
+                    },
+                    onCancelClick = {
+                        viewModel.cancelUpdateDownload()
                     },
                     onDismiss = {
                         android.preference.PreferenceManager.getDefaultSharedPreferences(context)
@@ -1771,9 +1869,17 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
         } else if (results.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.SearchOff, contentDescription = "No Results", tint = TextSecondary, modifier = Modifier.size(64.dp))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("No results found for \"$searchInput\"", color = TextSecondary, fontSize = 15.sp)
+                    if (viewModel.searchFailed) {
+                        Icon(Icons.Filled.CloudOff, contentDescription = "Search Unavailable", tint = TextSecondary, modifier = Modifier.size(64.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Search is unavailable right now", color = TextSecondary, fontSize = 15.sp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Check your connection and try again", color = TextSecondary, fontSize = 13.sp)
+                    } else {
+                        Icon(Icons.Filled.SearchOff, contentDescription = "No Results", tint = TextSecondary, modifier = Modifier.size(64.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("No results found for \"$searchInput\"", color = TextSecondary, fontSize = 15.sp)
+                    }
                 }
             }
         } else {
