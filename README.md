@@ -46,6 +46,18 @@ Such removal does not delete the content from its original third-party source. O
 
 For removal at the original source, please contact the respective provider directly.
 
+### Live TV and IPTV Disclaimer
+
+CineVault provides a user interface and media player for Live TV and third-party IPTV playlists. It is not a television broadcaster, channel operator or IPTV streaming service.
+
+Live TV streams and their availability are controlled by their respective broadcasters, hosting services and third-party providers. CineVault does not claim ownership of television channels, broadcasts, channel logos or programming, and does not imply any affiliation with their owners.
+
+Users should only access channels and broadcasts they are legally authorized to watch.
+
+Upon receiving a valid copyright complaint, CineVault may remove or disable access to the reported channel, stream or playlist within the application. This does not remove the broadcast or stream from its original third-party source, where it may remain available independently of CineVault.
+
+Copyright complaints concerning Live TV integrations may be submitted through [GitHub Issues](https://github.com/itzSNSR/CineVault/issues). For removal at the original source, please contact the relevant hosting service or provider.
+
 ---
 
 ## Features
