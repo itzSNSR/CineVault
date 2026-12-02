@@ -136,10 +136,14 @@ fun HomeScreen(viewModel: MovieViewModel) {
                         }
                     }
 
+                    // Trending hero: ~17% shorter than the previous 320.dp banner so
+                    // more of the Home feed is visible above the fold. The artwork,
+                    // gradient scrim, TRENDING badge, title, metadata and CTA all
+                    // scale down proportionately instead of being clipped.
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(320.dp)
+                            .height(264.dp)
                     ) {
                         androidx.compose.foundation.pager.HorizontalPager(
                             state = pagerState,
@@ -192,7 +196,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                                 Column(
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
-                                        .padding(16.dp)
+                                        .padding(14.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -206,22 +210,25 @@ fun HomeScreen(viewModel: MovieViewModel) {
                                             color = Color.White
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(5.dp))
                                     Text(
                                         text = heroMovie.name,
-                                        fontSize = 28.sp,
+                                        fontSize = 25.sp,
+                                        lineHeight = 29.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
                                         text = heroMovie.genres.joinToString(" • "),
-                                        fontSize = 13.sp,
-                                        color = TextSecondary
+                                        fontSize = 12.sp,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(9.dp))
                                     Row {
                                         LiquidGlassButton(
                                             text = "Details & Play",
@@ -252,7 +259,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
 
             // Horizontal Category filter chips (Immediately beneath OTT Row)
             item {
-                Column(modifier = Modifier.padding(top = 16.dp)) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
                     val categories by viewModel.activeCategories.collectAsState()
 
                     LaunchedEffect(categories) {
@@ -288,7 +295,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = if (index == 0) 4.dp else 20.dp)
+                                .padding(top = if (index == 0) 2.dp else 14.dp)
                         ) {
                             val showSectionTitle = index > 0
                             if (showSectionTitle) {
@@ -413,9 +420,9 @@ fun HomeScreen(viewModel: MovieViewModel) {
             }
         }
 
-            // Bottom space padding
+            // Bottom space padding (kept clear of the floating navigation capsule)
             item {
-                Spacer(modifier = Modifier.height(80.dp))
+                Spacer(modifier = Modifier.height(96.dp))
             }
         }
     }
@@ -432,7 +439,7 @@ fun OttPlatformRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp, bottom = 4.dp)
+            .padding(top = 10.dp, bottom = 2.dp)
     ) {
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),

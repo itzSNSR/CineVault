@@ -65,11 +65,13 @@ import com.example.ui.components.LiquidDots
 import com.example.ui.components.LiquidFilterChip
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.*
+import com.example.util.SurroundAudioProcessor
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -109,11 +111,11 @@ private var cachedZioChannels: Map<String, ZioChannelInfo>? = null
 private var cachedZioChannelsByName: Map<String, ZioChannelInfo>? = null
 private var zioCacheFetchTime: Long = 0L
 
-private fun fetchZioChannels(): Pair<Map<String, ZioChannelInfo>, Map<String, ZioChannelInfo>> {
+private fun fetchZioChannels(forceRefresh: Boolean = false): Pair<Map<String, ZioChannelInfo>, Map<String, ZioChannelInfo>> {
     val now = System.currentTimeMillis()
     val existingById = cachedZioChannels
     val existingByName = cachedZioChannelsByName
-    if (existingById != null && existingByName != null && (now - zioCacheFetchTime < 10 * 60 * 1000L)) {
+    if (!forceRefresh && existingById != null && existingByName != null && (now - zioCacheFetchTime < 10 * 60 * 1000L)) {
         return Pair(existingById, existingByName)
     }
 
@@ -192,12 +194,12 @@ private var cachedManishById: Map<String, ManishWorkerChannelItem>? = null
 private var cachedManishByName: Map<String, ManishWorkerChannelItem>? = null
 private var manishCacheFetchTime: Long = 0L
 
-private fun fetchManishWorkerChannels(): Triple<List<ManishWorkerChannelItem>, Map<String, ManishWorkerChannelItem>, Map<String, ManishWorkerChannelItem>> {
+private fun fetchManishWorkerChannels(forceRefresh: Boolean = false): Triple<List<ManishWorkerChannelItem>, Map<String, ManishWorkerChannelItem>, Map<String, ManishWorkerChannelItem>> {
     val now = System.currentTimeMillis()
     val existingList = cachedManishChannels
     val existingById = cachedManishById
     val existingByName = cachedManishByName
-    if (existingList != null && existingById != null && existingByName != null && (now - manishCacheFetchTime < 10 * 60 * 1000L)) {
+    if (!forceRefresh && existingList != null && existingById != null && existingByName != null && (now - manishCacheFetchTime < 10 * 60 * 1000L)) {
         return Triple(existingList, existingById, existingByName)
     }
 
@@ -249,12 +251,16 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
         }
     }
 
-    // Persistent country selection (Default on fresh install is India IPTV)
+    // Persistent country selection (Default on fresh install is India)
+    // "India Geo-Locked" was folded into the single "India" entry, so a stored IN_GEO
+    // selection is migrated on read instead of dropping the user back to a default.
     var selectedCountryCode by remember {
-        mutableStateOf(prefs.getString("selected_country_code", "IN") ?: "IN")
+        val stored = prefs.getString("selected_country_code", "IN") ?: "IN"
+        mutableStateOf(if (stored == "IN_GEO") "IN" else stored)
     }
     var selectedCountryName by remember {
-        mutableStateOf(prefs.getString("selected_country_name", "India") ?: "India")
+        val storedName = prefs.getString("selected_country_name", "India") ?: "India"
+        mutableStateOf(if (storedName == "India Geo-Locked") "India" else storedName)
     }
     var selectedCountryFlag by remember {
         mutableStateOf(prefs.getString("selected_country_flag", "🇮🇳") ?: "🇮🇳")
@@ -270,6 +276,12 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
 
     // Active streaming channel state
     var activePlayingChannel by remember { mutableStateOf<UnifiedChannel?>(null) }
+
+    // One-time favourites migration for users who had bookmarked channels under the old
+    // "India Geo-Locked" country entry.
+    LaunchedEffect(Unit) {
+        viewModel.mergeLegacyLiveTvCountryFavorites()
+    }
 
     // Pre-warm ClearKey database in background so first channel tap is instant
     LaunchedEffect(Unit) {
@@ -297,7 +309,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
         }
         try {
             val fetchedChannels = withContext(Dispatchers.IO) {
-                if (selectedCountryCode == "IN_GEO") {
+                if (selectedCountryCode == "IN") {
                     // Fetch Jio catalog, FanCode playlist, and Sony LIV playlist concurrently
                     val jioDeferred = async {
                         try {
@@ -413,10 +425,38 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                         }
                     }
 
+                    // Open iptv-org India list. It used to be the separate "India" entry; it now
+                    // feeds the same unified India collection and never blocks the other sources.
+                    val iptvDeferred = async {
+                        try {
+                            val iptvReq = Request.Builder()
+                                .url("https://iptv-org.github.io/iptv/countries/in.m3u")
+                                .build()
+                            val iptvResp = liveHttpClient.newCall(iptvReq).execute()
+                            if (iptvResp.isSuccessful) {
+                                val iptvBody = iptvResp.body?.string() ?: ""
+                                parseM3uChannels(iptvBody)
+                            } else {
+                                emptyList()
+                            }
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+
                     val (jioChannels, jioList) = jioDeferred.await()
                     val fancodeChannels = fancodeDeferred.await()
                     val rawSony = sonyDeferred.await()
                     val manishChannels = manishDeferred.await()
+                    val iptvChannels = iptvDeferred.await()
+
+                    // India must never become unusable: only report failure when every source
+                    // failed to yield at least one channel.
+                    if (jioChannels.isEmpty() && manishChannels.isEmpty() && rawSony.isEmpty() &&
+                        fancodeChannels.isEmpty() && iptvChannels.isEmpty()
+                    ) {
+                        throw Exception("Indian channel sources are unreachable right now")
+                    }
 
                     val mappedSonyChannels = rawSony.map { ch ->
                         val mappedLogo = resolveSonyLogoFromJio(ch.name, jioList)
@@ -432,39 +472,57 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                     val seenNormNames = mutableSetOf<String>()
                     val mergedChannels = mutableListOf<UnifiedChannel>()
 
-                    // 1. Primary Lovable Jio channels
-                    for (ch in jioChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
+                    // Fold every Indian collection into one list. Priority order is kept, and a
+                    // channel that appears in more than one collection is stored once while its
+                    // other playable URLs stay attached as internal alternates, so a failing
+                    // primary source can fall back without ever showing a duplicate tile.
+                    fun addMerged(incoming: List<UnifiedChannel>) {
+                        for (ch in incoming) {
+                            val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                            if (norm.isBlank()) {
+                                // No usable name to compare against; keep the channel visible.
+                                mergedChannels.add(ch)
+                                continue
+                            }
+                            if (seenNormNames.add(norm)) {
+                                mergedChannels.add(ch)
+                            } else {
+                                val idx = mergedChannels.indexOfFirst {
+                                    it.name.lowercase().replace(Regex("[^a-z0-9]"), "") == norm
+                                }
+                                if (idx < 0) continue
+                                val existing = mergedChannels[idx]
+                                val allUrls = (existing.alternateStreamUrls + existing.streamUrl +
+                                    ch.alternateStreamUrls + ch.streamUrl)
+                                    .filter { it.isNotBlank() }
+                                    .distinct()
+                                val primary = existing.streamUrl.ifBlank { allUrls.firstOrNull() ?: "" }
+                                mergedChannels[idx] = existing.copy(
+                                    logo = existing.logo?.takeIf { it.isNotBlank() } ?: ch.logo,
+                                    streamUrl = primary,
+                                    alternateStreamUrls = allUrls.filter { it != primary },
+                                    directKeyId = existing.directKeyId ?: ch.directKeyId,
+                                    directKey = existing.directKey ?: ch.directKey,
+                                    directCookie = existing.directCookie ?: ch.directCookie
+                                )
+                            }
                         }
                     }
+
+                    // 1. Primary Lovable Jio channels
+                    addMerged(jioChannels)
 
                     // 2. Manish worker channels (adds Sun TV network, ETV network, TNT Sports, and unique channels)
-                    for (ch in manishChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        }
-                    }
+                    addMerged(manishChannels)
 
                     // 3. Sony LIV channels
-                    for (ch in mappedSonyChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        }
-                    }
+                    addMerged(mappedSonyChannels)
 
                     // 4. FanCode channels
-                    for (ch in fancodeChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        } else if (norm.isBlank()) {
-                            mergedChannels.add(ch)
-                        }
-                    }
+                    addMerged(fancodeChannels)
+
+                    // 5. iptv-org India channels (previously the separate "India" entry)
+                    addMerged(iptvChannels)
 
                     mergedChannels
                 } else {
@@ -494,7 +552,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
         val source = when {
             ch.isDirectWorker -> "worker"
             ch.isJioTv -> "jio"
-            selectedCountryCode == "IN_GEO" -> ch.category
+            selectedCountryCode == "IN" -> ch.category
             else -> "iptv"
         }
         return "$selectedCountryCode|$source|${ch.favoriteId ?: ch.id}"
@@ -588,7 +646,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                     Text(text = selectedCountryFlag, fontSize = 14.sp)
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = if (selectedCountryCode == "IN_GEO") "IN (GEO)" else selectedCountryCode,
+                        text = selectedCountryCode,
                         color = TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -1001,7 +1059,7 @@ fun ChannelItemCard(
 }
 
 /**
- * Select Country Dialog (Alphabetical, India and India Geo-Locked in natural position)
+ * Select Country Dialog (alphabetical list with the single unified India entry)
  */
 @Composable
 fun SelectCountryDialog(
@@ -1024,13 +1082,12 @@ fun SelectCountryDialog(
                     val adapter = moshi.adapter<List<CountryItem>>(listType)
                     val rawList = adapter.fromJson(body) ?: emptyList()
 
-                    // Build list with exact requested names:
-                    // 'India' for in.m3u, and 'India Geo-Locked' for Jio TV
+                    // Build list with the unified India entry: it loads the Jio/FanCode/Sony/worker
+                    // collections and the iptv-org India list together into one channel set.
                     val result = mutableListOf<CountryItem>()
                     rawList.forEach { c ->
                         if (c.code.equals("IN", ignoreCase = true)) {
                             result.add(CountryItem(name = "India", code = "IN", flag = "🇮🇳"))
-                            result.add(CountryItem(name = "India Geo-Locked", code = "IN_GEO", flag = "🇮🇳"))
                         } else {
                             result.add(c)
                         }
@@ -1203,10 +1260,15 @@ fun UnifiedLiveTvPlayerDialog(
     val playerCoroutineScope = rememberCoroutineScope()
 
     var attemptCount by remember(channel.id) { mutableStateOf(1) }
+    // Rotates through the alternate playable URLs collected for this channel from the other
+    // Indian collections; kept separate from attemptCount so switching source does not consume
+    // the retry budget meant for one source.
+    var alternateAttempt by remember(channel.id) { mutableStateOf(0) }
     var streamResolutionKey by remember { mutableStateOf(0L) }
 
     LaunchedEffect(channel.id) {
         attemptCount = 1
+        alternateAttempt = 0
     }
 
     var isResolving by remember { mutableStateOf(true) }
@@ -1247,20 +1309,32 @@ fun UnifiedLiveTvPlayerDialog(
     var doubleTapActionSide by remember { mutableStateOf<String?>(null) }
     var gestureAnimTrigger by remember { mutableStateOf(0L) }
 
-    val exoPlayer = remember {
+    // Surfaces surround up-mixing and playback settings for Live TV too, using the same audio
+    // processor instance the renderers already own so the sheet's controls act on the live sink.
+    val surroundProcessor = remember { SurroundAudioProcessor() }
+
+    // Live TV uses the same decoder selection / fallback renderers as the on-demand player so
+    // channels that only decode with a software (or a specific hardware) codec still start.
+    val exoPlayer = remember(display.decoder) {
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 30000,
-                /* maxBufferMs = */ 60000,
-                /* bufferForPlaybackMs = */ 2500,
-                /* bufferForPlaybackAfterRebufferMs = */ 4000
+                /* minBufferMs = */ 20000,
+                /* maxBufferMs = */ 45000,
+                /* bufferForPlaybackMs = */ 2000,
+                /* bufferForPlaybackAfterRebufferMs = */ 3000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
+            .setRenderersFactory(renderers(context, display.decoder, surroundProcessor))
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
             .build().apply {
                 playWhenReady = true
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setPreferredAudioLanguages("hi", "hin", "en", "eng")
+                    .build()
             }
     }
 
@@ -1302,7 +1376,16 @@ fun UnifiedLiveTvPlayerDialog(
         onDispose {
             activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             updateSystemBars(false)
+        }
+    }
+
+    // Release exactly the player instance this composition owns. Keying on the player (instead of
+    // Unit) also releases the previous instance if the decoder preference rebuilds it mid-session,
+    // which keeps codec/tuner resources from leaking between channels.
+    DisposableEffect(exoPlayer) {
+        onDispose {
             exoPlayer.stop()
+            exoPlayer.clearMediaItems()
             exoPlayer.release()
         }
     }
@@ -1324,11 +1407,17 @@ fun UnifiedLiveTvPlayerDialog(
         }
     }
 
+    // Retry budget: 4 attempts with a growing pause. Live channel tokens (__hdnea__) are short
+    // lived, so a retry must re-resolve the stream instead of replaying the failed manifest.
+    val maxAttempts = 4
+    var stallJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     // Single registered player listener to avoid memory leaks & duplicate callbacks
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
+                    stallJob?.cancel()
                     isResolving = false
                     isPlayingStream = true
                     attemptCount = 1
@@ -1339,16 +1428,69 @@ fun UnifiedLiveTvPlayerDialog(
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (attemptCount < 3) {
+                stallJob?.cancel()
+                // Decoder and DRM failures are deterministic: retrying the same stream produces the
+                // same failure, so report an honest reason instead of burning the retry budget.
+                val isDeterministic = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR
+                // An HTTP 404 means the channel is gone; a 403 usually means the token expired, so
+                // only the 403 case is worth re-resolving.
+                val httpCode = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                val isGone = httpCode == 404 || httpCode == 410
+                if (!isDeterministic && !isGone) {
+                    // Try the other Indian collection's stream for this channel before spending a
+                    // retry on the same source that just failed.
+                    val alternateCount = channel.alternateStreamUrls.count { it.isNotBlank() }
+                    if (alternateAttempt < alternateCount) {
+                        alternateAttempt++
+                        isResolving = true
+                        playerCoroutineScope.launch {
+                            kotlinx.coroutines.delay(900L)
+                            streamResolutionKey = System.currentTimeMillis()
+                        }
+                        return
+                    }
+                }
+                if (!isDeterministic && !isGone && attemptCount < maxAttempts) {
                     attemptCount++
                     isResolving = true
                     playerCoroutineScope.launch {
-                        // Allow 3.5s before requesting a fresh API token & stream manifest
-                        kotlinx.coroutines.delay(3500)
+                        // Back off a little longer after each failure so a recovering token
+                        // endpoint or CDN edge has time to settle.
+                        val pause = when (attemptCount) {
+                            2 -> 1200L
+                            3 -> 2600L
+                            else -> 4200L
+                        }
+                        kotlinx.coroutines.delay(pause)
                         streamResolutionKey = System.currentTimeMillis()
                     }
                 } else {
-                    resolveError = "Unable to connect to live stream (${error.message ?: "Network error"}). Please check connection or try again."
+                    val reason = when {
+                        error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED ||
+                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR ->
+                            "The channel's protected stream could not be authorised"
+                        error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED ||
+                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED ->
+                            "This device does not support the channel's protection"
+                        isDeterministic -> "This device cannot decode the channel's video format"
+                        httpCode == 404 || httpCode == 410 -> "This channel is currently offline"
+                        httpCode == 403 || httpCode == 401 -> "The channel authorisation expired"
+                        error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                            "The channel server refused the request (HTTP error)"
+                        error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                            "Network connection to the channel failed"
+                        error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                            "The channel stream is malformed or offline"
+                        else -> error.message ?: "Unknown playback error"
+                    }
+                    resolveError = "Unable to play this channel. $reason. Try another channel or retry shortly."
                     isResolving = false
                 }
             }
@@ -1369,12 +1511,47 @@ fun UnifiedLiveTvPlayerDialog(
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
+            stallJob?.cancel()
+        }
+    }
+
+    // Stall watchdog: a live stream that stays buffering without reaching READY is dead even
+    // though ExoPlayer has not raised an error yet. Buffering that is still making progress is
+    // given more time, so a genuinely slow channel is not killed mid-startup.
+    LaunchedEffect(isResolving, channel.id, streamResolutionKey) {
+        stallJob?.cancel()
+        if (isResolving && resolveError == null) {
+            stallJob = playerCoroutineScope.launch {
+                var lastBuffered = -1L
+                var idleFor = 0L
+                while (isActive) {
+                    kotlinx.coroutines.delay(2_500L)
+                    if (exoPlayer.playbackState == Player.STATE_READY) break
+                    val buffered = exoPlayer.bufferedPosition
+                    idleFor = if (buffered > lastBuffered) 0L else idleFor + 2_500L
+                    lastBuffered = buffered
+                    if (idleFor < 15_000L) continue
+
+                    if (alternateAttempt < channel.alternateStreamUrls.count { it.isNotBlank() }) {
+                        alternateAttempt++
+                        streamResolutionKey = System.currentTimeMillis()
+                    } else if (attemptCount < maxAttempts) {
+                        attemptCount++
+                        streamResolutionKey = System.currentTimeMillis()
+                    } else {
+                        resolveError = "Unable to play this channel. The stream stopped responding. Try another channel or retry shortly."
+                        isResolving = false
+                    }
+                    break
+                }
+            }
         }
     }
 
     // Reconnect / Reload stream function
     fun reloadCurrentStream() {
         attemptCount = 1
+        alternateAttempt = 0
         streamResolutionKey = System.currentTimeMillis()
     }
 
@@ -1391,14 +1568,29 @@ fun UnifiedLiveTvPlayerDialog(
 
         try {
             resolvedData = withContext(Dispatchers.IO) {
+                // Unified India keeps the playable URL of every collection a channel came from.
+                // A source that refuses playback is skipped by rotating the alternate list, which
+                // keeps the channel usable without showing a duplicate tile for it.
+                val alternates = channel.alternateStreamUrls.filter { it.isNotBlank() }.distinct()
+                if (alternateAttempt in 1..alternates.size) {
+                    val alt = alternates[(alternateAttempt - 1) % alternates.size]
+                    return@withContext Pair(alt, emptyMap())
+                }
                 if (channel.isJioTv) {
                     var url: String? = null
                     val keysMap = mutableMapOf<String, String>()
                     var primaryApiSucceeded = false
                     var primaryApiError: Exception? = null
 
+                    // Attempts alternate between the primary resolution path and the cached
+                    // backup playlists. From the 3rd attempt on the local catalogs are refreshed,
+                    // because their __hdnea__ tokens expire after a few minutes and a stale token
+                    // is the single most common reason a channel "fails after several attempts".
+                    val tryPrimary = attemptCount < 2 || attemptCount >= 3
+                    val forceRefreshCatalogs = attemptCount >= 3
+
                     // Branch A: Direct Worker channel (e.g. Sun TV network, ETV, TNT Sports from Manish Worker)
-                    if (channel.isDirectWorker && channel.streamUrl.isNotBlank() && attemptCount < 2) {
+                    if (channel.isDirectWorker && channel.streamUrl.isNotBlank() && tryPrimary) {
                         url = channel.streamUrl
 
                         // Parse DRM ClearKey(s)
@@ -1437,11 +1629,16 @@ fun UnifiedLiveTvPlayerDialog(
                             channel.directCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
                         } else ""
 
+                        // Jio CDN edges require the token that was minted for this channel. A token
+                        // minted for another channel is path/ACL bound and is rejected, so only
+                        // this channel's own metadata is used before falling back to cookies.json.
                         if (token.isBlank() && (url.contains("jio.com") || url.contains("bpk-tv"))) {
-                            val (zioById, _) = fetchZioChannels()
-                            val liveZioToken = zioById.values.firstNotNullOfOrNull { it.token?.takeIf { t -> t.isNotBlank() } }
-                            if (!liveZioToken.isNullOrBlank()) {
-                                token = liveZioToken
+                            val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
+                            val norm = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                            val ownToken = zioById[channel.id]?.token?.takeIf { it.isNotBlank() }
+                                ?: zioByName[norm]?.token?.takeIf { it.isNotBlank() }
+                            if (!ownToken.isNullOrBlank()) {
+                                token = ownToken
                             } else {
                                 try {
                                     val cReq = Request.Builder().url("https://allinonereborn2.online/jstrweb2/cookies.json").build()
@@ -1452,7 +1649,7 @@ fun UnifiedLiveTvPlayerDialog(
                                     val cookieList = mapAdapter.fromJson(cBody)
                                     val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
                                     if (!fullCookie.isNullOrBlank()) {
-                                        token = fullCookie.substringAfter("__hdnea__=").trim()
+                                        token = fullCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
                                     }
                                 } catch (_: Exception) {}
                             }
@@ -1460,7 +1657,7 @@ fun UnifiedLiveTvPlayerDialog(
 
                         if (token.isNotBlank() && !url.contains("__hdnea__")) {
                             val sep = if (url.contains("?")) "&" else "?"
-                            url = "$url${sep}__hdnea__=$token"
+                            url = "$url${sep}__hdnea__=${android.net.Uri.encode(token)}"
                         }
 
                         primaryApiSucceeded = true
@@ -1468,7 +1665,7 @@ fun UnifiedLiveTvPlayerDialog(
 
                     // Branch B: Standard Jio channel
                     // 1st PRIORITY: Lovable API (if attemptCount == 1 and not already resolved)
-                    if (!primaryApiSucceeded && attemptCount < 2) {
+                    if (!primaryApiSucceeded && tryPrimary) {
                         for (apiAttempt in 1..2) {
                             try {
                                 val req = Request.Builder()
@@ -1482,26 +1679,38 @@ fun UnifiedLiveTvPlayerDialog(
                                 val sourceUrl = details.sources?.firstOrNull() ?: throw Exception("No stream source available")
                                 url = sourceUrl
 
-                                // Extract token or fetch live cookie if __hdnea__ missing to prevent HTTP 403
+                                // Jio CDN edges validate the token against the channel path, so a token
+                                // minted for a different channel returns 403. Try this channel's own
+                                // token before falling back to the shared cookie pool.
                                 var token = if (url.contains("__hdnea__")) {
                                     url.substringAfter("__hdnea__=").substringBefore("&")
                                 } else ""
 
                                 if (token.isBlank() && (url.contains("jio.com") || url.contains("bpk-tv"))) {
-                                    try {
-                                        val cReq = Request.Builder().url("https://allinonereborn2.online/jstrweb2/cookies.json").build()
-                                        val cResp = liveHttpClient.newCall(cReq).execute()
-                                        val cBody = cResp.body?.string() ?: ""
-                                        val listType = Types.newParameterizedType(List::class.java, Map::class.java)
-                                        val mapAdapter = moshi.adapter<List<Map<String, Any>>>(listType)
-                                        val cookieList = mapAdapter.fromJson(cBody)
-                                        val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
-                                        if (!fullCookie.isNullOrBlank()) {
-                                            token = fullCookie.substringAfter("__hdnea__=").trim()
-                                            val sep = if (url.contains("?")) "&" else "?"
-                                            url = "$url${sep}__hdnea__=$token"
-                                        }
-                                    } catch (_: Exception) {}
+                                    val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
+                                    val norm = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                                    val ownToken = zioById[channel.id]?.token?.takeIf { it.isNotBlank() }
+                                        ?: zioByName[norm]?.token?.takeIf { it.isNotBlank() }
+                                    if (!ownToken.isNullOrBlank()) {
+                                        token = ownToken
+                                    } else {
+                                        try {
+                                            val cReq = Request.Builder().url("https://allinonereborn2.online/jstrweb2/cookies.json").build()
+                                            val cResp = liveHttpClient.newCall(cReq).execute()
+                                            val cBody = cResp.body?.string() ?: ""
+                                            val listType = Types.newParameterizedType(List::class.java, Map::class.java)
+                                            val mapAdapter = moshi.adapter<List<Map<String, Any>>>(listType)
+                                            val cookieList = mapAdapter.fromJson(cBody)
+                                            val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
+                                            if (!fullCookie.isNullOrBlank()) {
+                                                token = fullCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
+                                            }
+                                        } catch (_: Exception) {}
+                                    }
+                                    if (token.isNotBlank() && !url.contains("__hdnea__")) {
+                                        val sep = if (url.contains("?")) "&" else "?"
+                                        url = "$url${sep}__hdnea__=${android.net.Uri.encode(token)}"
+                                    }
                                 }
 
                                 // 1. Primary API clearKeys map (format: {"keyId": "key"})
@@ -1557,10 +1766,11 @@ fun UnifiedLiveTvPlayerDialog(
                         }
                     }
 
-                    // 2nd PRIORITY (Fallback): Manish Worker API
+                    // 2nd PRIORITY (Fallback): Manish Worker API. Refreshed on later attempts so an
+                    // expired cached token never blocks the fallback path.
                     if (!primaryApiSucceeded || url == null) {
                         try {
-                            val (_, mById, mByName) = fetchManishWorkerChannels()
+                            val (_, mById, mByName) = fetchManishWorkerChannels(forceRefresh = forceRefreshCatalogs)
                             val normName = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
                             val matchedManish = mById[channel.id] ?: mByName[normName]
 
@@ -1587,27 +1797,33 @@ fun UnifiedLiveTvPlayerDialog(
                                 } else ""
 
                                 if (token.isBlank() && (mUrl.contains("jio.com") || mUrl.contains("bpk-tv"))) {
-                                    val (zioById, _) = fetchZioChannels()
-                                    val liveZioToken = zioById.values.firstNotNullOfOrNull { it.token?.takeIf { t -> t.isNotBlank() } }
-                                    if (!liveZioToken.isNullOrBlank()) {
-                                        token = liveZioToken
+                                    val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
+                                    val zNorm = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                                    val ownToken = zioById[channel.id]?.token?.takeIf { it.isNotBlank() }
+                                        ?: zioByName[zNorm]?.token?.takeIf { it.isNotBlank() }
+                                    if (!ownToken.isNullOrBlank()) {
+                                        token = ownToken
                                     }
                                 }
 
                                 if (token.isNotBlank() && !mUrl.contains("__hdnea__")) {
                                     val sep = if (mUrl.contains("?")) "&" else "?"
-                                    mUrl = "$mUrl${sep}__hdnea__=$token"
+                                    mUrl = "$mUrl${sep}__hdnea__=${android.net.Uri.encode(token)}"
                                 }
 
                                 url = mUrl
                                 primaryApiSucceeded = true
                             }
-                        } catch (_: Exception) {}
+                        } catch (e: Exception) {
+                            // Keep the failure so the final error message can name the last real
+                            // cause instead of a generic "failed to resolve".
+                            if (primaryApiError == null) primaryApiError = e
+                        }
                     }
 
                     // 3rd PRIORITY (Final Fallback): zio.m3u
                     if (!primaryApiSucceeded || url == null) {
-                        val (zioById, zioByName) = fetchZioChannels()
+                        val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
                         val normName = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
                         val matchedZio = zioById[channel.id] ?: zioByName[normName]
 
@@ -1616,7 +1832,7 @@ fun UnifiedLiveTvPlayerDialog(
                             val token = matchedZio.token ?: ""
                             if (token.isNotBlank() && !zioUrl.contains("__hdnea__")) {
                                 val sep = if (zioUrl.contains("?")) "&" else "?"
-                                zioUrl = "$zioUrl${sep}__hdnea__=$token"
+                                zioUrl = "$zioUrl${sep}__hdnea__=${android.net.Uri.encode(token)}"
                             }
                             url = zioUrl
                             keysMap.clear()
@@ -1636,9 +1852,9 @@ fun UnifiedLiveTvPlayerDialog(
         }
 
         if (resolvedData == null) {
-            if (attemptCount < 3) {
+            if (attemptCount < maxAttempts) {
                 attemptCount++
-                kotlinx.coroutines.delay(3500)
+                kotlinx.coroutines.delay(if (attemptCount >= 3) 3200L else 1800L)
                 streamResolutionKey = System.currentTimeMillis()
                 return@LaunchedEffect
             } else {
@@ -1649,72 +1865,126 @@ fun UnifiedLiveTvPlayerDialog(
         }
 
         val (resolvedUrl, resolvedKeysMap) = resolvedData
+        if (resolvedUrl.isBlank()) {
+            if (attemptCount < maxAttempts) {
+                attemptCount++
+                kotlinx.coroutines.delay(1800L)
+                streamResolutionKey = System.currentTimeMillis()
+                return@LaunchedEffect
+            }
+            resolveError = "Unable to play this channel. No playable stream was found. Try another channel or retry shortly."
+            isResolving = false
+            return@LaunchedEffect
+        }
 
         try {
+            // Live tokens are short-lived. Retries must not reuse a cached manifest or the player
+            // will replay an expired playlist forever, so cache busting is applied per attempt.
+            val cacheBust = "cvts=${System.currentTimeMillis()}"
+
             // Clean HTTP DataSource with standard User-Agent (matching mpv/browser, 25s timeout)
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(25000)
-                .setReadTimeoutMs(25000)
+                .setConnectTimeoutMs(20000)
+                .setReadTimeoutMs(20000)
 
-            val token = if (resolvedUrl.contains("__hdnea__")) {
-                resolvedUrl.substringAfter("__hdnea__=").substringBefore("&")
-            } else null
+            var effectiveUrl = resolvedUrl
+            // Some CDNs mint the token under "hdnea" and others under "__hdnea__"; the value is the
+            // same Akamai token, so both names are read and the correct cookie is emitted below.
+            val token = when {
+                resolvedUrl.contains("__hdnea__=") ->
+                    resolvedUrl.substringAfter("__hdnea__=").substringBefore("&").substringBefore(";").trim()
+                resolvedUrl.contains("hdnea=") ->
+                    resolvedUrl.substringAfter("hdnea=").substringBefore("&").substringBefore(";").trim()
+                else -> null
+            }
 
-            if (resolvedUrl.contains("slivcdn.com") || channel.category.equals("Sony", ignoreCase = true)) {
+            val isSonyStream = resolvedUrl.contains("slivcdn.com") || channel.category.equals("Sony", ignoreCase = true)
+            if (isSonyStream) {
                 val defaultHeaders = mutableMapOf(
                     "Referer" to "https://www.sonyliv.com/",
                     "Origin" to "https://www.sonyliv.com",
-                    "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                    "Accept" to "*/*"
                 )
-                if (resolvedUrl.contains("hdnea=")) {
-                    val sToken = resolvedUrl.substringAfter("hdnea=").substringBefore("&")
-                    if (sToken.isNotBlank()) {
-                        defaultHeaders["Cookie"] = "hdnea=$sToken"
-                    }
+                if (!token.isNullOrBlank()) {
+                    defaultHeaders["Cookie"] = "hdnea=$token; __hdnea__=$token"
                 }
+                // Some Sony CDN edges reject a request that only carries the Akamai token as a
+                // cookie for the sub-playlist fetches, so the token is also appended to the URL of
+                // the manifest and every same-CDN child request by the resolver below.
                 httpDataSourceFactory.setDefaultRequestProperties(defaultHeaders)
             } else if (!token.isNullOrBlank()) {
                 httpDataSourceFactory.setDefaultRequestProperties(
-                    mapOf("Cookie" to "__hdnea__=$token")
+                    mapOf(
+                        "Cookie" to "__hdnea__=$token; hdnea=$token",
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                        "Accept" to "*/*"
+                    )
                 )
             }
 
-            // Wrap in ResolvingDataSource so relative DASH/HLS segments also get ?__hdnea__=... appended
-            val dataSourceFactory: androidx.media3.datasource.DataSource.Factory = if (!token.isNullOrBlank()) {
-                ResolvingDataSource.Factory(
-                    httpDataSourceFactory,
-                    object : ResolvingDataSource.Resolver {
-                        override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-                            val uriStr = dataSpec.uri.toString()
-                            if (!uriStr.contains("__hdnea__")) {
+            // Wrap in ResolvingDataSource so relative DASH/HLS segments also get ?__hdnea__=... appended.
+            // The token is only attached to hosts that belong to the same CDN as the manifest so it
+            // never leaks to an unrelated third-party origin referenced by a playlist.
+            val manifestHost = try {
+                android.net.Uri.parse(resolvedUrl).host?.lowercase()
+            } catch (_: Exception) {
+                null
+            }
+            val encodedToken = token?.let { android.net.Uri.encode(it) }
+            val dataSourceFactory: androidx.media3.datasource.DataSource.Factory =
+                if (!encodedToken.isNullOrBlank() && manifestHost != null) {
+                    ResolvingDataSource.Factory(
+                        httpDataSourceFactory,
+                        object : ResolvingDataSource.Resolver {
+                            override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+                                val uri = dataSpec.uri
+                                val uriStr = uri.toString()
+                                if (uriStr.contains("__hdnea__")) return dataSpec
+                                val host = uri.host?.lowercase() ?: return dataSpec
+                                val sameCdn = host == manifestHost ||
+                                    host.endsWith(".$manifestHost") ||
+                                    manifestHost.endsWith(".$host")
+                                if (!sameCdn) return dataSpec
                                 val sep = if (uriStr.contains("?")) "&" else "?"
-                                val newUri = android.net.Uri.parse("$uriStr${sep}__hdnea__=$token")
+                                val newUri = android.net.Uri.parse("$uriStr${sep}__hdnea__=$encodedToken")
                                 return dataSpec.buildUpon().setUri(newUri).build()
                             }
-                            return dataSpec
                         }
-                    }
-                )
-            } else {
-                httpDataSourceFactory
-            }
+                    )
+                } else {
+                    httpDataSourceFactory
+                }
 
-            val loadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(8)
+            // Retries get a higher error budget; a live stream may drop individual segments
+            // without the channel actually being unavailable.
+            val loadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(maxAttempts + 6)
 
-            val isDash = resolvedUrl.contains(".mpd")
+            // Only force a container type when the URL actually says which one it is. Forcing HLS
+            // on an extensionless or progressive URL makes Media3 skip content sniffing and the
+            // channel then fails deterministically on every retry instead of recovering.
+            val urlPath = effectiveUrl.substringBefore('?').lowercase()
+            val isDash = urlPath.contains(".mpd")
+            val isHls = urlPath.contains(".m3u8") || urlPath.contains(".m3u")
             val liveConfiguration = MediaItem.LiveConfiguration.Builder()
                 .setTargetOffsetMs(5000L) // 5 seconds safe buffer behind live edge to prevent stutter and voice repeating
                 .setMinOffsetMs(2000L)
                 .setMaxOffsetMs(12000L)
                 .build()
 
-            val mediaItem = MediaItem.Builder()
-                .setUri(resolvedUrl)
-                .setMimeType(if (isDash) MimeTypes.APPLICATION_MPD else MimeTypes.APPLICATION_M3U8)
+            // Append the cache buster only to the top-level manifest request; segments inherit the
+            // resolver above and must not each carry a unique timestamp.
+            val sep = if (effectiveUrl.contains("?")) "&" else "?"
+            effectiveUrl = "$effectiveUrl$sep$cacheBust"
+
+            val mediaItemBuilder = MediaItem.Builder()
+                .setUri(effectiveUrl)
                 .setLiveConfiguration(liveConfiguration)
-                .build()
+            if (isDash) mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+            else if (isHls) mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            val mediaItem = mediaItemBuilder.build()
 
             val mediaSource = if (isDash) {
                 val dashFactory = DashMediaSource.Factory(dataSourceFactory)
@@ -1729,10 +1999,40 @@ fun UnifiedLiveTvPlayerDialog(
                     dashFactory.setDrmSessionManagerProvider { drmSessionManager }
                 }
                 dashFactory.createMediaSource(mediaItem)
-            } else {
-                HlsMediaSource.Factory(dataSourceFactory)
+            } else if (isHls) {
+                val hlsFactory = HlsMediaSource.Factory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                    .createMediaSource(mediaItem)
+                    // Some Indian broadcaster playlists only expose their audio/video renditions
+                    // through the multivariant playlist, so wait for the media playlist before the
+                    // tracks are built instead of preparing from a partially parsed chunkless list.
+                    .setAllowChunklessPreparation(false)
+                // A few HLS channels are ClearKey encrypted too; reuse the same key map.
+                if (resolvedKeysMap.isNotEmpty()) {
+                    val clearKeyBytes = ClearKeyHelper.createClearKeyJson(resolvedKeysMap)
+                    val drmCallback = LocalMediaDrmCallback(clearKeyBytes)
+                    val drmSessionManager = DefaultDrmSessionManager.Builder()
+                        .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
+                        .setMultiSession(true)
+                        .build(drmCallback)
+                    hlsFactory.setDrmSessionManagerProvider { drmSessionManager }
+                }
+                hlsFactory.createMediaSource(mediaItem)
+            } else {
+                // The URL does not advertise a container (extensionless CDN edges, signed
+                // redirect URLs, uppercase extensions). Let Media3 sniff the content instead of
+                // forcing HLS, otherwise those channels fail on every single retry.
+                val defaultFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                if (resolvedKeysMap.isNotEmpty()) {
+                    val clearKeyBytes = ClearKeyHelper.createClearKeyJson(resolvedKeysMap)
+                    val drmCallback = LocalMediaDrmCallback(clearKeyBytes)
+                    val drmSessionManager = DefaultDrmSessionManager.Builder()
+                        .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
+                        .setMultiSession(true)
+                        .build(drmCallback)
+                    defaultFactory.setDrmSessionManagerProvider { drmSessionManager }
+                }
+                defaultFactory.createMediaSource(mediaItem)
             }
 
             // Prioritize Hindi then English audio tracks
@@ -2313,7 +2613,8 @@ fun UnifiedLiveTvPlayerDialog(
                     subtitleColor = display.color, onSubtitleColor = { display.color = it },
                     subtitleBackground = display.background, onSubtitleBackground = { display.background = it },
                     subtitlePosition = display.position, onSubtitlePosition = { display.position = it },
-                    subtitleDelayMs = 0, onSubtitleDelay = {}, onDismiss = { showAudioDialog = false }
+                    subtitleDelayMs = 0, onSubtitleDelay = {}, onDismiss = { showAudioDialog = false },
+                    display = display, surround = surroundProcessor
                 )
             }
 

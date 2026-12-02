@@ -85,6 +85,39 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         if (saved) local.removeChannel(key) else local.saveChannel(com.example.data.local.FavoriteChannel(key, country, name))
     }
 
+    private var liveTvFavoritesMerged = false
+
+    /**
+     * Folds Live TV favourites that were bookmarked while "India Geo-Locked" existed as its own
+     * country into the single unified India entry. The channel part of the key is preserved, so a
+     * favourite keeps pointing at the same stream source; only the country prefix changes.
+     * Idempotent and non-destructive: on a key clash the unified India row wins.
+     */
+    fun mergeLegacyLiveTvCountryFavorites(legacyCountry: String = "IN_GEO", unifiedCountry: String = "IN") {
+        if (liveTvFavoritesMerged) return
+        liveTvFavoritesMerged = true
+        viewModelScope.launch {
+            try {
+                val legacy = local.favoriteChannelsForCountry(legacyCountry)
+                if (legacy.isNotEmpty()) {
+                    val remapped = legacy.map { favorite ->
+                        val suffix = favorite.channelKey.substringAfter("|", missingDelimiterValue = "")
+                        val targetKey = if (suffix.isBlank()) {
+                            "$unifiedCountry|${favorite.channelKey}"
+                        } else {
+                            "$unifiedCountry|$suffix"
+                        }
+                        com.example.data.local.FavoriteChannel(targetKey, unifiedCountry, favorite.name)
+                    }
+                    local.saveChannels(remapped)
+                    local.removeChannels(legacy.map { it.channelKey })
+                }
+            } catch (_: Exception) {
+                liveTvFavoritesMerged = false
+            }
+        }
+    }
+
     // Developer and Sandbox / Lockout State
     var isDeveloper by mutableStateOf(prefs.isDeveloper)
         private set
@@ -202,6 +235,19 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     var isSearching by mutableStateOf(false)
     var isDashboardLoading by mutableStateOf(false)
     var searchQuery by mutableStateOf("")
+
+    /**
+     * Monotonically increasing token used to discard dashboard responses that
+     * belong to a provider/category generation that is no longer active. Every
+     * provider switch or category load bumps it, so an in-flight request from a
+     * previous provider can never overwrite the fresh feed.
+     */
+    private var dashboardGeneration = 0
+
+    private fun nextDashboardGeneration(): Int {
+        dashboardGeneration += 1
+        return dashboardGeneration
+    }
 
     private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
     val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
@@ -1138,6 +1184,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         prefs.activeProvider = provider
         activeProvider = provider
 
+        // Invalidate anything still in flight for the previous provider before any
+        // new request starts, so a slow response can never repopulate the feed.
+        nextDashboardGeneration()
+
         // Clear all subject, episode, player and search states completely to avoid provider bleeding
         selectedSubject = null
         originalSubjectDetail = null
@@ -1155,7 +1205,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         repository.clearCaches()
         categoryCache.clear()
         categorySectionsCache.clear()
+        // Drop the previous provider's visible feed immediately; the new one fills in.
         _categorySections.value = emptyList()
+        _categoryMovies.value = emptyList()
+        _trendingMovies.value = emptyList()
         selectedCategoryTab = if (provider == PreferencesManager.PROVIDER_ANIFAM) 0 else 2
         loadActiveCategories()
         loadDashboardContent()
@@ -1808,8 +1861,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadDashboardContent() {
-        val cachedSec = repository.getCachedCategorySections(selectedCategoryTab)
-        val cachedCat = repository.getCachedCategoryList(selectedCategoryTab)
+        val generation = nextDashboardGeneration()
+        val requestProvider = activeProvider
+        val requestCategoryTab = selectedCategoryTab
+
+        val cachedSec = repository.getCachedCategorySections(requestCategoryTab)
+        val cachedCat = repository.getCachedCategoryList(requestCategoryTab)
         val cachedTrending = repository.getCachedTrending()
 
         if (cachedSec.isNotEmpty() || cachedCat.isNotEmpty()) {
@@ -1826,19 +1883,26 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 // Fetch trending and categories in parallel using coroutineScope
                 val (trending, categories, sections) = coroutineScope {
                     val trendingDeferred = async(Dispatchers.IO) { repository.getTrending(1, 20) }
-                    val categoriesDeferred = async(Dispatchers.IO) { repository.getCategoryList(selectedCategoryTab, 1, 50) }
-                    val sectionsDeferred = async(Dispatchers.IO) { repository.getCategorySections(selectedCategoryTab, 1, 50) }
+                    val categoriesDeferred = async(Dispatchers.IO) { repository.getCategoryList(requestCategoryTab, 1, 50) }
+                    val sectionsDeferred = async(Dispatchers.IO) { repository.getCategorySections(requestCategoryTab, 1, 50) }
                     Triple(trendingDeferred.await(), categoriesDeferred.await(), sectionsDeferred.await())
+                }
+
+                // A provider switch (or a newer dashboard load) happened while this
+                // request was in flight: drop the stale payload instead of painting it.
+                if (generation != dashboardGeneration || requestProvider != activeProvider) {
+                    android.util.Log.d("MovieViewModel", "Discarding stale dashboard response for provider=$requestProvider")
+                    return@launch
                 }
 
                 if (trending.isNotEmpty()) _trendingMovies.value = trending
                 if (categories.isNotEmpty()) {
-                    categoryCache[selectedCategoryTab] = categories
-                    _categoryMovies.value = categories
+                    categoryCache[requestCategoryTab] = categories
+                    if (selectedCategoryTab == requestCategoryTab) _categoryMovies.value = categories
                 }
                 if (sections.isNotEmpty()) {
-                    categorySectionsCache[selectedCategoryTab] = sections
-                    _categorySections.value = sections
+                    categorySectionsCache[requestCategoryTab] = sections
+                    if (selectedCategoryTab == requestCategoryTab) _categorySections.value = sections
                 }
 
                 // Pre-warm poster images for all top items immediately during splash
@@ -1862,6 +1926,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 // Background category prefetch is delayed by 3 seconds so visible screen posters load at 100% bandwidth
                 launch {
                     kotlinx.coroutines.delay(3000)
+                    if (generation != dashboardGeneration || requestProvider != activeProvider) return@launch
                     _activeCategories.value.filter { it.first != selectedCategoryTab }.forEach { cat ->
                         try {
                             val catData = repository.getCategoryList(cat.first, 1, 30)
@@ -1872,14 +1937,21 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to load dashboard content", e)
             } finally {
-                isDashboardLoading = false
+                // Only the newest in-flight load is allowed to clear the spinner,
+                // otherwise a stale completion would blank a loading fresh feed.
+                if (generation == dashboardGeneration) isDashboardLoading = false
             }
         }
     }
 
     fun loadCategoryList(categoryId: Int) {
         selectedCategoryTab = categoryId
-        
+        // A category switch is a new generation too: an older category's response
+        // must never overwrite the newly selected tab, and a provider switch that
+        // happens mid-flight invalidates this request entirely.
+        val generation = nextDashboardGeneration()
+        val requestProvider = activeProvider
+
         // Immediately show cached data if available (RAM or Disk) for instant 0ms switching
         val cachedCat = repository.getCachedCategoryList(categoryId)
         val cachedSec = repository.getCachedCategorySections(categoryId)
@@ -1899,13 +1971,17 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     val secDeferred = async(Dispatchers.IO) { repository.getCategorySections(categoryId, 1, 50) }
                     Pair(catDeferred.await(), secDeferred.await())
                 }
+                if (generation != dashboardGeneration || requestProvider != activeProvider) {
+                    android.util.Log.d("MovieViewModel", "Discarding stale category response for tab=$categoryId")
+                    return@launch
+                }
                 if (categories.isNotEmpty()) {
                     categoryCache[categoryId] = categories
-                    _categoryMovies.value = categories
+                    if (selectedCategoryTab == categoryId) _categoryMovies.value = categories
                 }
                 if (sections.isNotEmpty()) {
                     categorySectionsCache[categoryId] = sections
-                    _categorySections.value = sections
+                    if (selectedCategoryTab == categoryId) _categorySections.value = sections
                 }
                 // Pre-fetch details and warm up posters in the background
                 val app = getApplication<Application>()

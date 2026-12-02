@@ -66,9 +66,18 @@ interface MovieDao {
     @Query("SELECT * FROM favorite_channel ORDER BY name")
     fun favoriteChannels(): Flow<List<FavoriteChannel>>
 
+    @Query("SELECT * FROM favorite_channel WHERE country = :country")
+    suspend fun favoriteChannelsForCountry(country: String): List<FavoriteChannel>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveChannel(channel: FavoriteChannel)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveChannels(channels: List<FavoriteChannel>)
+
     @Query("DELETE FROM favorite_channel WHERE channelKey = :key")
     suspend fun removeChannel(key: String)
+
+    @Query("DELETE FROM favorite_channel WHERE channelKey IN (:keys)")
+    suspend fun removeChannels(keys: List<String>)
 }

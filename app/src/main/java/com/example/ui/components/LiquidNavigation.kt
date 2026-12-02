@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.CinematicRed
 import com.example.ui.theme.GlassHighlight
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
@@ -76,7 +75,7 @@ fun LiquidNavigationBar(
         modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         val density = LocalDensity.current
         val fullWidthPx = with(density) { maxWidth.toPx() }
@@ -120,8 +119,8 @@ fun LiquidNavigationBar(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(62.dp)
-                .liquidGlass(radius = 34.dp, tint = CinematicRed, alpha = 0.30f, elevation = 8.dp)
+                .height(56.dp)
+                .liquidGlass(radius = 30.dp, tint = CinematicRed, alpha = 0.30f, elevation = 8.dp)
                 .pointerInput(tabWidthPx, items.size) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -170,7 +169,7 @@ fun LiquidNavigationBar(
                     .offset { IntOffset(indicatorX.roundToInt(), 0) }
                     .width(with(density) { indicatorWidth.toDp() })
                     .fillMaxHeight()
-                    .padding(vertical = 5.dp)
+                    .padding(vertical = 4.dp)
                     .liquidGlass(
                         radius = 28.dp,
                         tint = CinematicRed,
@@ -201,9 +200,13 @@ fun LiquidNavigationBar(
                         label = "nav-icon-${item.id}"
                     )
                     val labelAlpha by animateFloatAsState(
-                        targetValue = if (selected) 1f else 0.72f,
+                        targetValue = if (selected) 1f else 0.86f,
                         label = "nav-label-${item.id}"
                     )
+                    // Inactive items sit on a translucent glass pill, so the plain
+                    // TextSecondary tone washed out. A slightly brighter tint keeps
+                    // the hierarchy (selected stays pure white) while staying legible.
+                    val inactiveTint = Color(0xFFCFC3E0)
                     // The tab background is (and stays) transparent: the only
                     // selection cue is the spring-driven liquid pill above. The
                     // default M3 ripple drew an un-clipped square over the glass
@@ -227,7 +230,7 @@ fun LiquidNavigationBar(
                         Icon(
                             imageVector = item.icon,
                             contentDescription = null,
-                            tint = if (selected) Color.White else TextSecondary,
+                            tint = if (selected) Color.White else inactiveTint,
                             modifier = Modifier
                                 .size(21.dp)
                                 .graphicsLayer {
@@ -237,7 +240,7 @@ fun LiquidNavigationBar(
                         )
                         Text(
                             text = item.label,
-                            color = if (selected) Color.White else TextSecondary,
+                            color = if (selected) Color.White else inactiveTint,
                             fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

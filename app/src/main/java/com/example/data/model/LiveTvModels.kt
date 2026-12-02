@@ -21,7 +21,13 @@ data class UnifiedChannel(
     val directKey: String? = null,
     val directCookie: String? = null,
     val favoriteId: String? = null,
-    val isDirectWorker: Boolean = false
+    val isDirectWorker: Boolean = false,
+    /**
+     * Extra playable URLs discovered for the same channel in another Indian collection. They are
+     * kept internal (never shown in the UI) so a channel whose primary source fails can fall back
+     * to an alternative stream instead of appearing dead.
+     */
+    val alternateStreamUrls: kotlin.collections.List<String> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)

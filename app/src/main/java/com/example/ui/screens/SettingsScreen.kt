@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -12,28 +14,51 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.FavoriteEntity
+import com.example.data.local.HistoryEntity
+import com.example.data.model.UserProfile
+import com.example.ui.components.liquidGlass
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
-import android.widget.Toast
+
+/**
+ * Settings is split into a short landing page (account card + five category
+ * cards) and five independently scrollable sub-pages that are hosted by this
+ * same composable. System back returns to the landing page.
+ *
+ * Only existing preferences are re-grouped here; no setting is added, removed
+ * or duplicated.
+ */
+private const val SettingsPageLibrary = "library"
+private const val SettingsPageDownloads = "downloads"
+private const val SettingsPageProviders = "providers"
+private const val SettingsPageCommunity = "community"
+private const val SettingsPageAbout = "about"
+
+/** Soft purple used for the category icon wells. */
+private val SettingsCategoryPurple = Color(0xFF8B5CF6)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,6 +69,8 @@ fun SettingsScreen(
     onNavigateToManageCategories: () -> Unit = {}
 ) {
     var showLoginForm by remember { mutableStateOf(false) }
+    // null => settings landing page, otherwise one of the SettingsPage* keys.
+    var currentPage by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val history by viewModel.historyList.collectAsState()
     val favorites by viewModel.favoritesList.collectAsState()
@@ -51,6 +78,18 @@ fun SettingsScreen(
     val groupedHistory = remember(history) {
         history.groupBy { it.subjectId }.map { it.value.first() }
     }
+
+    // Hoisted outside the page switch so the landing page keeps its position
+    // when the user comes back from a category sub-page.
+    val mainScrollState = rememberScrollState()
+
+    // Dialog state hoisted here so every sub-page can open the same dialogs.
+    var showEditNicknameDialog by remember { mutableStateOf(false) }
+    var editNickname by remember { mutableStateOf(viewModel.currentUserProfile?.nickname ?: "") }
+    var showProviderDialog by remember { mutableStateOf(false) }
+    var showLocationDialog by remember { mutableStateOf(false) }
+    var showSettingsTelegramDialog by remember { mutableStateOf(false) }
+    var showW2GScreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel.isLoggedIn, viewModel.isAniFam) {
         if (viewModel.isLoggedIn) {
@@ -62,6 +101,11 @@ fun SettingsScreen(
         }
     }
 
+    // Category page back handling is registered first so the login form keeps
+    // precedence: BackHandler callbacks are invoked newest-first.
+    BackHandler(enabled = currentPage != null) {
+        currentPage = null
+    }
     BackHandler(enabled = showLoginForm) {
         showLoginForm = false
     }
@@ -74,8 +118,6 @@ fun SettingsScreen(
     ) {
         if (viewModel.isLoggedIn || !showLoginForm) {
             val user = viewModel.currentUserProfile
-            var showEditNicknameDialog by remember { mutableStateOf(false) }
-            var editNickname by remember { mutableStateOf(user?.nickname ?: "") }
 
             val photoPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
@@ -102,874 +144,1188 @@ fun SettingsScreen(
                 }
             }
 
-            if (showEditNicknameDialog && viewModel.isLoggedIn) {
-                AlertDialog(
-                    onDismissRequest = { showEditNicknameDialog = false },
-                    title = { Text("Edit Nickname", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                    text = {
-                        OutlinedTextField(
-                            value = editNickname,
-                            onValueChange = { editNickname = it },
-                            label = { Text("Nickname") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary,
-                                focusedBorderColor = CinematicRed,
-                                unfocusedBorderColor = Color.Gray.copy(alpha = 0.3f)
-                            )
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                viewModel.updateProfile(
-                                    nickname = editNickname,
-                                    avatar = user?.avatar ?: "",
-                                    onSuccess = {
-                                        Toast.makeText(context, "Nickname updated", Toast.LENGTH_SHORT).show()
-                                        showEditNicknameDialog = false
-                                    },
-                                    onError = { err ->
-                                        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
-                        ) {
-                            Text("Save", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showEditNicknameDialog = false }) {
-                            Text("Cancel", color = TextSecondary)
-                        }
-                    },
-                    containerColor = ObsidianCard
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.Top
-            ) {
-                // Section 1: Hero Profile Card
-                Card(
+            val page = currentPage
+            if (page == null) {
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
+                        .fillMaxSize()
+                        .verticalScroll(mainScrollState),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.Top
+                ) {
+                    // Account / profile card is always the top of Settings.
+                    SettingsAccountCard(
+                        user = user,
+                        isLoggedIn = viewModel.isLoggedIn,
+                        isAniFam = viewModel.isAniFam,
+                        context = context,
+                        onAvatarClick = {
                             if (viewModel.isLoggedIn) {
-                                editNickname = user?.nickname ?: ""
-                                showEditNicknameDialog = true
+                                photoPickerLauncher.launch("image/*")
                             } else {
                                 showLoginForm = true
                             }
                         },
-                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Avatar Circle
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF222538))
-                                .clickable {
-                                    if (viewModel.isLoggedIn) {
-                                        photoPickerLauncher.launch("image/*")
-                                    } else {
-                                        showLoginForm = true
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val localAvatar = remember(user?.avatar, viewModel.isAniFam) {
-                                if (viewModel.isAniFam) {
-                                    val file = java.io.File(context.filesDir, "anifam_avatar.jpg")
-                                    if (file.exists() && file.length() > 0) file else user?.avatar
-                                } else {
-                                    val file = java.io.File(context.filesDir, "moviebox_avatar.jpg")
-                                    val legacy = java.io.File(context.filesDir, "avatar.jpg")
-                                    if (file.exists() && file.length() > 0) file 
-                                    else if (legacy.exists() && legacy.length() > 0) legacy 
-                                    else user?.avatar
-                                }
-                            }
-                            if (viewModel.isLoggedIn && (!user?.avatar.isNullOrEmpty() || (localAvatar is java.io.File && localAvatar.exists()))) {
-                                AsyncImage(
-                                    model = localAvatar,
-                                    contentDescription = "Avatar",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_default_avatar),
-                                    contentDescription = "Default Avatar",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
+                        onLoginClick = { showLoginForm = true },
+                        onEditProfileClick = {
+                            editNickname = user?.nickname ?: ""
+                            showEditNicknameDialog = true
                         }
-
-                        Spacer(modifier = Modifier.width(14.dp))
-
-                        // Nickname and status
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (viewModel.isLoggedIn && !user?.nickname.isNullOrEmpty()) user!!.nickname else "Log in to your account",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            if (viewModel.isLoggedIn) {
-                                Text(
-                                    text = "ID: ${if (!user?.userId.isNullOrEmpty()) user!!.userId else "00000000"}",
-                                    fontSize = 12.sp,
-                                    color = TextSecondary
-                                )
-                            } else {
-                                Text(
-                                    text = "Sync history, favorites & settings",
-                                    fontSize = 12.sp,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-
-                        if (!viewModel.isLoggedIn) {
-                            Button(
-                                onClick = { showLoginForm = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                modifier = Modifier.height(36.dp)
-                            ) {
-                                Text("Log In", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = "Edit Profile",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Section Label: MEDIA LIBRARY
-                Text(
-                    text = "MEDIA LIBRARY",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-                )
-
-                // Group 1: Media Library Card (Watch History + Watchlist)
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Watch History Row
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToHistory() }
-                                .padding(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.History,
-                                        contentDescription = "Watch History",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = "Watch History",
-                                                fontSize = 15.sp,
-                                                color = TextPrimary,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            if (groupedHistory.isNotEmpty()) {
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Box(
-                                                    modifier = Modifier
-                                                        .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "${groupedHistory.size}",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = TextPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            text = if (groupedHistory.isNotEmpty()) "${groupedHistory.size} recently watched" else "View your watch history and progress",
-                                            fontSize = 12.sp,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Navigate",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            // History Posters Carousel
-                            if (groupedHistory.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(groupedHistory.take(5)) { item ->
-                                        Box(
-                                            modifier = Modifier
-                                                .width(96.dp)
-                                                .height(54.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF222538))
-                                                .clickable { onNavigateToHistory() }
-                                        ) {
-                                            AsyncImage(
-                                                model = item.poster,
-                                                contentDescription = item.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(
-                                                        Brush.verticalGradient(
-                                                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
-                                                            startY = 25f
-                                                        )
-                                                    )
-                                            )
-                                            Text(
-                                                text = item.name,
-                                                color = Color.White,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomStart)
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-
-                        // My Watchlist Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToWatchlist() }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.Bookmark,
-                                    contentDescription = "My Watchlist",
-                                    tint = CinematicRed,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "My Watchlist",
-                                            fontSize = 15.sp,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        if (favorites.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .background(CinematicRed.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${favorites.size}",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = CinematicRed
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = if (favorites.isNotEmpty()) "${favorites.size} saved" else "View your saved movies & series",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Section Label: DOWNLOADS
-                Text(
-                    text = "DOWNLOADS",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-                )
-
-                DownloadSettingsSection()
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Section Label: PREFERENCES
-                Text(
-                    text = "PREFERENCES",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-                )
-
-                // Group 2: Content & Feed Preferences (Location + Manage Categories + Manage Providers)
-                var showLocationDialog by remember { mutableStateOf(false) }
-                var showProviderDialog by remember { mutableStateOf(false) }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Manage Providers Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showProviderDialog = true }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Image(
-                                    painter = painterResource(
-                                        id = if (viewModel.isAniFam) R.drawable.ic_provider_anifam else R.drawable.ic_provider_moviebox
-                                    ),
-                                    contentDescription = "Active Provider",
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Manage Providers",
-                                        fontSize = 15.sp,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = if (viewModel.isAniFam) "AniFam" else "MovieBox",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-
-                        // Preferences: Watch Together (W2G) for AniFam, Location for MovieBox
-                        if (viewModel.isAniFam) {
-                            var showW2GScreen by remember { mutableStateOf(false) }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.loadPublicW2GRooms()
-                                        showW2GScreen = true
-                                    }
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Groups,
-                                        contentDescription = "Watch Together",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = "Watch Together (W2G)",
-                                            fontSize = 15.sp,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "Browse live rooms & join party",
-                                            fontSize = 12.sp,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Navigate",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            if (showW2GScreen) {
-                                WatchTogetherHubDialog(
-                                    viewModel = viewModel,
-                                    onDismiss = { showW2GScreen = false }
-                                )
-                            }
-                        } else {
-                            // Location Selection Row (MovieBox only)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showLocationDialog = true }
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LocationOn,
-                                        contentDescription = "Location",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = "Location",
-                                            fontSize = 15.sp,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = when (viewModel.customCountryIso) {
-                                                "us" -> "United States"
-                                                "fr" -> "France"
-                                                "be" -> "Belgium"
-                                                "it" -> "Italy"
-                                                "br" -> "Brazil"
-                                                "ru" -> "Russia"
-                                                else -> "India"
-                                            },
-                                            fontSize = 12.sp,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Navigate",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-
-                        // Manage Categories Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToManageCategories() }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.List,
-                                    contentDescription = "Manage Categories",
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Manage Categories",
-                                        fontSize = 15.sp,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Add or remove Home Feed tabs",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Section Label: ABOUT & COMMUNITY
-                Text(
-                    text = "ABOUT & COMMUNITY",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-                )
-
-                androidx.compose.foundation.Image(
-                    androidx.compose.ui.res.painterResource(com.example.R.drawable.ic_popup_logo), "CineVault",
-                    Modifier.padding(bottom = 8.dp).size(56.dp).clip(RoundedCornerShape(14.dp))
-                )
-                // Group 3: Community & Updates
-                var showSettingsTelegramDialog by remember { mutableStateOf(false) }
-
-                if (showSettingsTelegramDialog) {
-                    TelegramJoinDialog(
-                        onDismiss = { showSettingsTelegramDialog = false },
-                        telegramUrl = "https://t.me/+q5bGgCcZcFpiNWQ1"
                     )
-                }
 
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(20.dp))
 
-                        // Join Telegram Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showSettingsTelegramDialog = true }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.Send,
-                                    contentDescription = "Telegram",
-                                    tint = Color(0xFF0EA2DE),
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .rotate(-25f)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Join Telegram Channel",
-                                        fontSize = 15.sp,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Get early access, requests & updates",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
+                    // The five settings categories.
+                    SettingsCategoryRow(
+                        icon = Icons.Filled.History,
+                        title = "Media Library",
+                        description = "History & watchlist",
+                        onClick = { currentPage = SettingsPageLibrary }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsCategoryRow(
+                        icon = Icons.Filled.Download,
+                        title = "Downloads",
+                        description = "Download preferences",
+                        onClick = { currentPage = SettingsPageDownloads }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsCategoryRow(
+                        icon = Icons.Filled.Tune,
+                        title = "Content & Providers",
+                        description = "Providers, region & tabs",
+                        onClick = { currentPage = SettingsPageProviders }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsCategoryRow(
+                        icon = Icons.Filled.Groups,
+                        title = "Community",
+                        description = "Watch parties & Telegram",
+                        onClick = { currentPage = SettingsPageCommunity }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsCategoryRow(
+                        icon = Icons.Filled.Info,
+                        title = "About & Updates",
+                        description = "Version & updates",
+                        onClick = { currentPage = SettingsPageAbout }
+                    )
+
+                    Spacer(modifier = Modifier.height(28.dp))
+
+                    // Sign Out Button (if logged in)
+                    if (viewModel.isLoggedIn) {
+                        Button(
+                            onClick = {
+                                viewModel.logoutUser {
+                                    Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
                                 }
-                            }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth(0.9f)
+                                .align(Alignment.CenterHorizontally)
+                                .height(48.dp)
+                                .testTag("logout_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(imageVector = Icons.Filled.ExitToApp, contentDescription = "Log Out")
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sign Out", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
+                    }
 
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
+                    Spacer(modifier = Modifier.height(80.dp))
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.Top
+                ) {
+                    SettingsSubPageHeader(
+                        title = settingsPageTitle(page),
+                        subtitle = settingsPageSubtitle(page),
+                        onBack = { currentPage = null }
+                    )
+
+                    when (page) {
+                        SettingsPageLibrary -> SettingsLibraryPage(
+                            groupedHistory = groupedHistory,
+                            favorites = favorites,
+                            onNavigateToHistory = onNavigateToHistory,
+                            onNavigateToWatchlist = onNavigateToWatchlist
                         )
 
-                        // Check for Updates Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !viewModel.isCheckingUpdate) {
-                                    viewModel.checkForUpdates(isManualCheck = true) { hasUpdate, message ->
-                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.SystemUpdate,
-                                    contentDescription = "Check for Updates",
-                                    tint = CinematicRed,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Check for Updates",
-                                        fontSize = 15.sp,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    val appVersion = remember {
-                                        try {
-                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.4"
-                                        } catch (e: Exception) { "4.4" }
-                                    }
-                                    Text(
-                                        text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                            if (viewModel.isCheckingUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = CinematicRed,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Check",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        SettingsPageDownloads -> SettingsDownloadsPage()
+
+                        SettingsPageProviders -> SettingsProvidersPage(
+                            viewModel = viewModel,
+                            onProviderClick = { showProviderDialog = true },
+                            onLocationClick = { showLocationDialog = true },
+                            onNavigateToManageCategories = onNavigateToManageCategories
+                        )
+
+                        SettingsPageCommunity -> SettingsCommunityPage(
+                            viewModel = viewModel,
+                            onWatchTogetherClick = {
+                                viewModel.loadPublicW2GRooms()
+                                showW2GScreen = true
+                            },
+                            onTelegramClick = { showSettingsTelegramDialog = true }
+                        )
+
+                        SettingsPageAbout -> SettingsAboutPage(
+                            viewModel = viewModel,
+                            context = context
+                        )
                     }
+
+                    Spacer(modifier = Modifier.height(48.dp))
                 }
-
-                if (showProviderDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showProviderDialog = false },
-                        title = { Text("Select Provider", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                val providers = listOf(
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam)
-                                )
-                                providers.forEach { prov ->
-                                    val isSelected = viewModel.activeProvider == prov.first
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (isSelected) CinematicRed.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
-                                            .clickable {
-                                                viewModel.switchProvider(prov.first)
-                                                showProviderDialog = false
-                                            }
-                                            .padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Image(
-                                                painter = painterResource(id = prov.third),
-                                                contentDescription = prov.second,
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                            )
-                                            Spacer(modifier = Modifier.width(14.dp))
-                                            Text(
-                                                text = prov.second,
-                                                color = TextPrimary,
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                        RadioButton(
-                                            selected = isSelected,
-                                            onClick = {
-                                                viewModel.switchProvider(prov.first)
-                                                showProviderDialog = false
-                                            },
-                                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {},
-                        containerColor = ObsidianCard
-                    )
-                }
-
-                if (showLocationDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showLocationDialog = false },
-                        title = { Text("Select Region", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column {
-                                val regions = listOf(
-                                    Triple("40401", "in", "India"),
-                                    Triple("90101", "us", "United States"),
-                                    Triple("20801", "fr", "France"),
-                                    Triple("20601", "be", "Belgium"),
-                                    Triple("22201", "it", "Italy"),
-                                    Triple("72402", "br", "Brazil"),
-                                    Triple("25001", "ru", "Russia")
-                                )
-                                regions.forEach { reg ->
-                                    val isSelected = viewModel.customMcc == reg.first && viewModel.customCountryIso == reg.second
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                viewModel.applyCustomSandbox(reg.first, reg.second)
-                                                showLocationDialog = false
-                                            }
-                                            .padding(vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(
-                                            selected = isSelected,
-                                            onClick = {
-                                                viewModel.applyCustomSandbox(reg.first, reg.second)
-                                                showLocationDialog = false
-                                            },
-                                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Text(reg.third, color = TextPrimary, fontSize = 16.sp)
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { showLocationDialog = false }) {
-                                Text("Close", color = TextSecondary)
-                            }
-                        },
-                        containerColor = ObsidianCard
-                    )
-                }
-
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                // Sign Out Button (if logged in)
-                if (viewModel.isLoggedIn) {
-                    Button(
-                        onClick = {
-                            viewModel.logoutUser {
-                                Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth(0.9f)
-                            .align(Alignment.CenterHorizontally)
-                            .height(48.dp)
-                            .testTag("logout_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(imageVector = Icons.Filled.ExitToApp, contentDescription = "Log Out")
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign Out", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(80.dp))
             }
         } else {
             AuthSheet(viewModel = viewModel, onDismiss = { showLoginForm = false })
         }
     }
+
+    if (showEditNicknameDialog && viewModel.isLoggedIn) {
+        SettingsEditNicknameDialog(
+            viewModel = viewModel,
+            user = viewModel.currentUserProfile,
+            nickname = editNickname,
+            onNicknameChange = { editNickname = it },
+            onDismiss = { showEditNicknameDialog = false }
+        )
+    }
+
+    if (showProviderDialog) {
+        SettingsProviderPickerDialog(
+            viewModel = viewModel,
+            onDismiss = { showProviderDialog = false }
+        )
+    }
+
+    if (showLocationDialog) {
+        SettingsLocationPickerDialog(
+            viewModel = viewModel,
+            onDismiss = { showLocationDialog = false }
+        )
+    }
+
+    if (showSettingsTelegramDialog) {
+        TelegramJoinDialog(
+            onDismiss = { showSettingsTelegramDialog = false },
+            telegramUrl = "https://t.me/+q5bGgCcZcFpiNWQ1"
+        )
+    }
+
+    if (showW2GScreen) {
+        WatchTogetherHubDialog(
+            viewModel = viewModel,
+            onDismiss = { showW2GScreen = false }
+        )
+    }
 }
+
+private fun settingsPageTitle(page: String): String = when (page) {
+    SettingsPageLibrary -> "Media Library"
+    SettingsPageDownloads -> "Downloads"
+    SettingsPageProviders -> "Content & Providers"
+    SettingsPageCommunity -> "Community"
+    SettingsPageAbout -> "About & Updates"
+    else -> "Settings"
+}
+
+private fun settingsPageSubtitle(page: String): String = when (page) {
+    SettingsPageLibrary -> "History & watchlist"
+    SettingsPageDownloads -> "Download preferences"
+    SettingsPageProviders -> "Providers, region & tabs"
+    SettingsPageCommunity -> "Watch parties & Telegram"
+    SettingsPageAbout -> "Version & updates"
+    else -> ""
+}
+
+private fun regionDisplayName(iso: String): String = when (iso) {
+    "us" -> "United States"
+    "fr" -> "France"
+    "be" -> "Belgium"
+    "it" -> "Italy"
+    "br" -> "Brazil"
+    "ru" -> "Russia"
+    else -> "India"
+}
+
+/** Dynamic app version: BuildConfig first, package manager as a graceful fallback. */
+private fun resolveAppVersionName(context: Context): String {
+    val configured = BuildConfig.VERSION_NAME
+    if (configured.isNotBlank()) return configured
+    return try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName?.takeIf { it.isNotBlank() } ?: "unknown"
+    } catch (e: Exception) {
+        "unknown"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Landing page building blocks
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SettingsAccountCard(
+    user: UserProfile?,
+    isLoggedIn: Boolean,
+    isAniFam: Boolean,
+    context: Context,
+    onAvatarClick: () -> Unit,
+    onLoginClick: () -> Unit,
+    onEditProfileClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (isLoggedIn) {
+                    onEditProfileClick()
+                } else {
+                    onLoginClick()
+                }
+            },
+        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Avatar Circle
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF222538))
+                    .clickable { onAvatarClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                val localAvatar = remember(user?.avatar, isAniFam) {
+                    if (isAniFam) {
+                        val file = java.io.File(context.filesDir, "anifam_avatar.jpg")
+                        if (file.exists() && file.length() > 0) file else user?.avatar
+                    } else {
+                        val file = java.io.File(context.filesDir, "moviebox_avatar.jpg")
+                        val legacy = java.io.File(context.filesDir, "avatar.jpg")
+                        if (file.exists() && file.length() > 0) file
+                        else if (legacy.exists() && legacy.length() > 0) legacy
+                        else user?.avatar
+                    }
+                }
+                if (isLoggedIn && (!user?.avatar.isNullOrEmpty() || (localAvatar is java.io.File && localAvatar.exists()))) {
+                    AsyncImage(
+                        model = localAvatar,
+                        contentDescription = "Avatar",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_default_avatar),
+                        contentDescription = "Default Avatar",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            // Nickname and status
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isLoggedIn && !user?.nickname.isNullOrEmpty()) user!!.nickname else "Log in to your account",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                if (isLoggedIn) {
+                    Text(
+                        text = "ID: ${if (!user?.userId.isNullOrEmpty()) user!!.userId else "00000000"}",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                } else {
+                    Text(
+                        text = "Sync history, favorites & settings",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            if (!isLoggedIn) {
+                Button(
+                    onClick = onLoginClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    Text("Log In", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Edit Profile",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCategoryRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(radius = 18.dp, tint = ObsidianCard, alpha = 0.42f)
+            .clickable(onClick = onClick)
+            .defaultMinSize(minHeight = 60.dp)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(SettingsCategoryPurple.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = SettingsCategoryPurple,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                fontSize = 12.sp,
+                color = TextSecondary
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Filled.KeyboardArrowRight,
+            contentDescription = "Open $title",
+            tint = TextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsSubPageHeader(
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.08f))
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = TextPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column {
+            Text(
+                text = title,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sub-pages
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SettingsLibraryPage(
+    groupedHistory: List<HistoryEntity>,
+    favorites: List<FavoriteEntity>,
+    onNavigateToHistory: () -> Unit,
+    onNavigateToWatchlist: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Watch History Row
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNavigateToHistory() }
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = "Watch History",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Watch History",
+                                    fontSize = 15.sp,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (groupedHistory.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${groupedHistory.size}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = if (groupedHistory.isNotEmpty()) "${groupedHistory.size} recently watched" else "View your watch history and progress",
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = "Navigate",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                // History Posters Carousel
+                if (groupedHistory.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(groupedHistory.take(5)) { item ->
+                            Box(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF222538))
+                                    .clickable { onNavigateToHistory() }
+                            ) {
+                                AsyncImage(
+                                    model = item.poster,
+                                    contentDescription = item.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
+                                                startY = 25f
+                                            )
+                                        )
+                                )
+                                Text(
+                                    text = item.name,
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.06f),
+                thickness = 1.dp,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+
+            // My Watchlist Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNavigateToWatchlist() }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Bookmark,
+                        contentDescription = "My Watchlist",
+                        tint = CinematicRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "My Watchlist",
+                                fontSize = 15.sp,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (favorites.isNotEmpty()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .background(CinematicRed.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "${favorites.size}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CinematicRed
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = if (favorites.isNotEmpty()) "${favorites.size} saved" else "View your saved movies & series",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = "Navigate",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDownloadsPage() {
+    // DownloadSettingsSection is shared with the download manager and renders
+    // every existing download preference (folder, parallel jobs, Wi-Fi only, ...).
+    DownloadSettingsSection()
+}
+
+@Composable
+private fun SettingsProvidersPage(
+    viewModel: MovieViewModel,
+    onProviderClick: () -> Unit,
+    onLocationClick: () -> Unit,
+    onNavigateToManageCategories: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Manage Providers Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onProviderClick() }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(
+                            id = if (viewModel.isAniFam) R.drawable.ic_provider_anifam else R.drawable.ic_provider_moviebox
+                        ),
+                        contentDescription = "Active Provider",
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Manage Providers",
+                            fontSize = 15.sp,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (viewModel.isAniFam) "AniFam" else "MovieBox",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = "Navigate",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            // Location selection exists for MovieBox only.
+            if (!viewModel.isAniFam) {
+                HorizontalDivider(
+                    color = Color.White.copy(alpha = 0.06f),
+                    thickness = 1.dp,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+
+                // Location Selection Row (MovieBox only)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onLocationClick() }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = "Location",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Location",
+                                fontSize = 15.sp,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = regionDisplayName(viewModel.customCountryIso),
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = "Navigate",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = Color.White.copy(alpha = 0.06f),
+                thickness = 1.dp,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+
+            // Manage Categories Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNavigateToManageCategories() }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.List,
+                        contentDescription = "Manage Categories",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Manage Categories",
+                            fontSize = 15.sp,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Add or remove Home Feed tabs",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = "Navigate",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCommunityPage(
+    viewModel: MovieViewModel,
+    onWatchTogetherClick: () -> Unit,
+    onTelegramClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Watch Together (W2G) is an AniFam-only feature.
+            if (viewModel.isAniFam) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onWatchTogetherClick() }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = "Watch Together",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Watch Together (W2G)",
+                                fontSize = 15.sp,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Browse live rooms & join party",
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = "Navigate",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                HorizontalDivider(
+                    color = Color.White.copy(alpha = 0.06f),
+                    thickness = 1.dp,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+            }
+
+            // Join Telegram Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onTelegramClick() }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Send,
+                        contentDescription = "Telegram",
+                        tint = Color(0xFF0EA2DE),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(-25f)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Join Telegram Channel",
+                            fontSize = 15.sp,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Get early access, requests & updates",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = "Navigate",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsAboutPage(
+    viewModel: MovieViewModel,
+    context: Context
+) {
+    val versionName = remember(context) { resolveAppVersionName(context) }
+    val versionCode = remember { BuildConfig.VERSION_CODE }
+
+    // App identity row (logo + dynamically resolved version info).
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_popup_logo),
+            contentDescription = "CineVault",
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(14.dp))
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column {
+            Text(
+                text = "CineVault",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            Text(
+                text = "Version v$versionName" + if (versionCode > 0) " (build $versionCode)" else "",
+                fontSize = 12.sp,
+                color = TextSecondary
+            )
+            Text(
+                text = "MovieBox & AniFam streaming",
+                fontSize = 12.sp,
+                color = TextSecondary
+            )
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Check for Updates Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !viewModel.isCheckingUpdate) {
+                        viewModel.checkForUpdates(isManualCheck = true) { hasUpdate, message ->
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = "Check for Updates",
+                        tint = CinematicRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Check for Updates",
+                            fontSize = 15.sp,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$versionName",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                if (viewModel.isCheckingUpdate) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = CinematicRed,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = "Check",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs (state lives in SettingsScreen)
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun SettingsEditNicknameDialog(
+    viewModel: MovieViewModel,
+    user: UserProfile?,
+    nickname: String,
+    onNicknameChange: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Nickname", color = TextPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = nickname,
+                onValueChange = onNicknameChange,
+                label = { Text("Nickname") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    focusedBorderColor = CinematicRed,
+                    unfocusedBorderColor = Color.Gray.copy(alpha = 0.3f)
+                )
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    viewModel.updateProfile(
+                        nickname = nickname,
+                        avatar = user?.avatar ?: "",
+                        onSuccess = {
+                            Toast.makeText(context, "Nickname updated", Toast.LENGTH_SHORT).show()
+                            onDismiss()
+                        },
+                        onError = { err ->
+                            Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TextSecondary)
+            }
+        },
+        containerColor = ObsidianCard
+    )
+}
+
+@Composable
+private fun SettingsProviderPickerDialog(
+    viewModel: MovieViewModel,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select Provider", color = TextPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val providers = listOf(
+                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
+                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam)
+                )
+                providers.forEach { prov ->
+                    val isSelected = viewModel.activeProvider == prov.first
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) CinematicRed.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
+                            .clickable {
+                                viewModel.switchProvider(prov.first)
+                                onDismiss()
+                            }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(
+                                painter = painterResource(id = prov.third),
+                                contentDescription = prov.second,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Text(
+                                text = prov.second,
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = {
+                                viewModel.switchProvider(prov.first)
+                                onDismiss()
+                            },
+                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        containerColor = ObsidianCard
+    )
+}
+
+@Composable
+private fun SettingsLocationPickerDialog(
+    viewModel: MovieViewModel,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select Region", color = TextPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                val regions = listOf(
+                    Triple("40401", "in", "India"),
+                    Triple("90101", "us", "United States"),
+                    Triple("20801", "fr", "France"),
+                    Triple("20601", "be", "Belgium"),
+                    Triple("22201", "it", "Italy"),
+                    Triple("72402", "br", "Brazil"),
+                    Triple("25001", "ru", "Russia")
+                )
+                regions.forEach { reg ->
+                    val isSelected = viewModel.customMcc == reg.first && viewModel.customCountryIso == reg.second
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.applyCustomSandbox(reg.first, reg.second)
+                                onDismiss()
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = {
+                                viewModel.applyCustomSandbox(reg.first, reg.second)
+                                onDismiss()
+                            },
+                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(reg.third, color = TextPrimary, fontSize = 16.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = TextSecondary)
+            }
+        },
+        containerColor = ObsidianCard
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Watch Together hub (unchanged behaviour, opened from the Community page)
+// ---------------------------------------------------------------------------
 
 @Composable
 fun WatchTogetherHubDialog(
@@ -1083,7 +1439,7 @@ fun WatchTogetherHubDialog(
                             )
                         }
                     } else {
-                        androidx.compose.foundation.lazy.LazyColumn(
+                        LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)

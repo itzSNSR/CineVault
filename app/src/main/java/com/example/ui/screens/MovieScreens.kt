@@ -110,6 +110,132 @@ object PosterDownloadTracker {
     }
 }
 
+/**
+ * Single source of truth for the providers surfaced by the compact Home header
+ * switcher. Adding a future provider only needs a new entry here (and a matching
+ * branch in [MovieViewModel.switchProvider]).
+ */
+internal data class ProviderChip(
+    val id: String,
+    val label: String,
+    @androidx.annotation.DrawableRes val iconRes: Int
+)
+
+internal val homeProviderChips: List<ProviderChip> = listOf(
+    ProviderChip(
+        id = com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX,
+        label = "MovieBox",
+        iconRes = R.drawable.ic_provider_moviebox
+    ),
+    ProviderChip(
+        id = com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM,
+        label = "AniFam",
+        iconRes = R.drawable.ic_provider_anifam
+    )
+)
+
+/**
+ * Compact Liquid-Glass provider capsule for the Home header:
+ * `CineVault            [ MovieBox v ]`.
+ *
+ * Tapping it opens a small dropdown listing every provider with its icon and a
+ * checkmark on the active one. Selecting a provider delegates to
+ * [MovieViewModel.switchProvider], which persists the choice, invalidates any
+ * in-flight dashboard response and reloads the Home feed immediately.
+ */
+@Composable
+internal fun ProviderSwitchCapsule(viewModel: com.example.ui.viewmodel.MovieViewModel) {
+    var expanded by remember { mutableStateOf(false) }
+    val active = homeProviderChips.firstOrNull { it.id == viewModel.activeProvider }
+        ?: homeProviderChips.first()
+
+    Box {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .liquidGlass(radius = 50.dp, alpha = 0.52f)
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null
+                ) { expanded = true }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(active.iconRes),
+                contentDescription = active.label,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                contentScale = ContentScale.Fit
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = active.label,
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Switch provider",
+                tint = TextSecondary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(14.dp),
+            containerColor = ObsidianCard.copy(alpha = 0.98f),
+            tonalElevation = 0.dp,
+            shadowElevation = 10.dp
+        ) {
+            homeProviderChips.forEach { chip ->
+                val selected = chip.id == viewModel.activeProvider
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = chip.label,
+                            color = if (selected) TextPrimary else TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
+                    leadingIcon = {
+                        Image(
+                            painter = painterResource(chip.iconRes),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(5.dp)),
+                            contentScale = ContentScale.Fit
+                        )
+                    },
+                    trailingIcon = {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Active",
+                                tint = CinematicRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        if (!selected) viewModel.switchProvider(chip.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
 fun loadMediaOnCast(
     castSession: com.google.android.gms.cast.framework.CastSession?,
     streamUrl: String,
@@ -1254,6 +1380,8 @@ fun MainContent(viewModel: MovieViewModel) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CineVaultWordmark(fontSize = 27.sp)
+                            Spacer(Modifier.weight(1f))
+                            ProviderSwitchCapsule(viewModel)
                         }
                     }
                     Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -2718,6 +2846,12 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     var lock by rememberSaveable { mutableStateOf(PlayerLock.UNLOCKED) }
     val seekLocked = lock != PlayerLock.UNLOCKED
     val fullScreenLocked = lock == PlayerLock.FULL
+    // Full Lock is deliberately decoupled from the normal controller. While the
+    // player is locked the usual controls stay hidden and only this flag decides
+    // whether the unlock glyph is on screen, so it can fade out after 3s and
+    // still leave the player locked.
+    var lockIconVisible by remember { mutableStateOf(false) }
+    var lockIconTick by remember { mutableIntStateOf(0) }
     val display = rememberDisplayPreferences()
     var subtitleDelayMs by rememberSaveable(entry.id) { mutableIntStateOf(0) }
     var gestureHud by remember { mutableStateOf<PlayerGestureHud?>(null) }
@@ -2765,6 +2899,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         if (seekLocked) {
             lock = PlayerLock.UNLOCKED
             isControllerVisible = true
+            lockIconVisible = false
         } else if (activeSheet != null) {
             activeSheet = null
         } else if (isFullscreen) {
@@ -2851,6 +2986,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
+    // Real-time surround DSP stage. One instance per player; installed through the audio sink so it
+    // can be switched between pass-through / stereo / virtual without rebuilding the player.
+    val surroundProcessor = remember { com.example.util.SurroundAudioProcessor() }
+    LaunchedEffect(display.surroundMode, display.surroundIntensity) {
+        surroundProcessor.intensity = display.surroundIntensity / 100f
+        surroundProcessor.mode = com.example.util.SurroundMode.fromKey(display.surroundMode)
+    }
+
     // Initialize Media3 ExoPlayer
     val exoPlayer = remember(display.decoder) {
         val audioAttributes = androidx.media3.common.AudioAttributes.Builder()
@@ -2858,7 +3001,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
             
-        val renderersFactory = renderers(context, display.decoder)
+        val renderersFactory = renderers(context, display.decoder, surroundProcessor)
         // Dynamic Hardware-Based Buffering (Vega-Style)
         val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val memoryInfo = android.app.ActivityManager.MemoryInfo()
@@ -3177,6 +3320,28 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
+    // Full Lock lifecycle: entering the lock shows the unlock glyph briefly and
+    // then hides it; the player stays locked. Re-scheduling on lockIconTick is
+    // what makes every reveal restart the 3s countdown.
+    LaunchedEffect(fullScreenLocked, lockIconTick) {
+        if (!fullScreenLocked) {
+            lockIconVisible = false
+            return@LaunchedEffect
+        }
+        lockIconVisible = true
+        delay(3000)
+        lockIconVisible = false
+    }
+
+    // Normal controller and Full Lock are mutually exclusive: while locked, any
+    // leftover controller visibility must not keep the control overlay alive.
+    LaunchedEffect(fullScreenLocked) {
+        if (fullScreenLocked) {
+            isControllerVisible = false
+            gestureHud = null
+        }
+    }
+
     // Speed sync
     var selectedSpeed by viewModel.sessionPlaybackSpeed
     LaunchedEffect(exoPlayer, selectedSpeed) {
@@ -3218,9 +3383,13 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             onEmbedded = viewModel::chooseEmbedded,
             onAutoSubtitle = viewModel::chooseAutomaticSubtitle,
             captionFailed = captionFailed,
-            extra = {
-                PlayerSourceSettings(viewModel, playInfo, subject, isCastConnected, display) { activeSheet = null }
-            }
+            display = display,
+            surround = surroundProcessor,
+            extraPlayback = {
+                PlayerPlaybackSettings(viewModel, subject, isCastConnected, display) { activeSheet = null }
+            },
+            extraVideo = { PlayerVideoSettings(viewModel, playInfo) },
+            extraAudio = { PlayerAudioSettings(viewModel, subject) { activeSheet = null } }
         )
     }
 
@@ -3475,7 +3644,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             }
                         )
                         .pointerInput(exoPlayer, lock) {
-                            if (fullScreenLocked) return@pointerInput
+                            if (fullScreenLocked) {
+                                // Locked: the only accepted gesture is a single tap that
+                                // briefly reveals the unlock glyph. The player remains
+                                // locked; seeking, double-tap, brightness, volume and
+                                // long-press speed stay blocked because no other detector
+                                // is installed in this branch.
+                                detectTapGestures(onTap = { lockIconTick += 1 })
+                                return@pointerInput
+                            }
                             playbackGestures(exoPlayer,
                                 onTap = {
                                     isControllerVisible = !isControllerVisible
@@ -3984,11 +4161,32 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 }
             }
 
-                if (!isInPip && (isControllerVisible || fullScreenLocked)) {
-                    PlayerLockControl(lock, display.fullLock, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 56.dp, end = 10.dp)) {
+                // Lock control: shown with the normal controls while unlocked, and
+                // driven by its own visibility flag while Full Lock is active so it
+                // can disappear without unlocking the player.
+                if (!isInPip && (lockIconVisible || (isControllerVisible && !fullScreenLocked))) {
+                    PlayerLockControl(
+                        lock = lock,
+                        preferFull = display.fullLock,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 56.dp, end = 10.dp)
+                            // Keep the tiny unlock target comfortably tappable when
+                            // the glyph is the only thing on screen.
+                            .then(if (fullScreenLocked && lockIconVisible) Modifier.padding(4.dp) else Modifier)
+                    ) {
                         lock = it
                         gestureHud = null
-                        isControllerVisible = it != PlayerLock.FULL
+                        if (it == PlayerLock.FULL) {
+                            // Hide everything else the instant Full Lock engages.
+                            isControllerVisible = false
+                            lockIconVisible = true
+                            lockIconTick += 1
+                        } else {
+                            isControllerVisible = true
+                            lockIconVisible = false
+                        }
                     }
                 }
 
@@ -5851,6 +6049,12 @@ fun OfflinePlayerScreen(
     var isOfflineSeeking by remember { mutableStateOf(false) }
     var offlineLock by rememberSaveable { mutableStateOf(PlayerLock.UNLOCKED) }
     val offlineSeekLocked = offlineLock != PlayerLock.UNLOCKED
+    val offlineFullLocked = offlineLock == PlayerLock.FULL
+    // Independent visibility for the unlock glyph in the downloaded player, for
+    // exactly the same reason as the streaming player: Full Lock must survive the
+    // icon auto-hiding.
+    var offlineLockIconVisible by remember { mutableStateOf(false) }
+    var offlineLockIconTick by remember { mutableIntStateOf(0) }
     var offlineGestureHud by remember { mutableStateOf<PlayerGestureHud?>(null) }
     var offlineSeekPositionMs by remember { mutableStateOf(0L) }
     var offlineSeekFraction by remember { mutableStateOf(0f) }
@@ -5892,6 +6096,7 @@ fun OfflinePlayerScreen(
         if (offlineSeekLocked) {
             offlineLock = PlayerLock.UNLOCKED
             isOfflineControllerVisible = true
+            offlineLockIconVisible = false
         } else if (activeOfflineSheet != null) {
             activeOfflineSheet = null
         } else {
@@ -5901,11 +6106,17 @@ fun OfflinePlayerScreen(
         }
     }
 
+    val offlineSurroundProcessor = remember { com.example.util.SurroundAudioProcessor() }
+    LaunchedEffect(display.surroundMode, display.surroundIntensity) {
+        offlineSurroundProcessor.intensity = display.surroundIntensity / 100f
+        offlineSurroundProcessor.mode = com.example.util.SurroundMode.fromKey(display.surroundMode)
+    }
+
     val exoPlayer = remember(fileToPlay, display.decoder) {
         val mediaItemBuilder = androidx.media3.common.MediaItem.Builder()
             .setUri(android.net.Uri.fromFile(fileToPlay))
 
-        androidx.media3.exoplayer.ExoPlayer.Builder(context, renderers(context, display.decoder)).build().apply {
+        androidx.media3.exoplayer.ExoPlayer.Builder(context, renderers(context, display.decoder, offlineSurroundProcessor)).build().apply {
             setMediaItem(mediaItemBuilder.build(), currentOfflineProgressMs)
             prepare()
             playWhenReady = isOfflinePlaying
@@ -5987,6 +6198,24 @@ fun OfflinePlayerScreen(
         }
     }
 
+    // Full Lock glyph auto-hide (downloaded player)
+    LaunchedEffect(offlineFullLocked, offlineLockIconTick) {
+        if (!offlineFullLocked) {
+            offlineLockIconVisible = false
+            return@LaunchedEffect
+        }
+        offlineLockIconVisible = true
+        delay(3000)
+        offlineLockIconVisible = false
+    }
+
+    LaunchedEffect(offlineFullLocked) {
+        if (offlineFullLocked) {
+            isOfflineControllerVisible = false
+            offlineGestureHud = null
+        }
+    }
+
     // Reset gesture animation
     LaunchedEffect(offlineGestureTrigger) {
         if (offlineGestureTrigger > 0L) {
@@ -6046,7 +6275,10 @@ fun OfflinePlayerScreen(
                     }
                 )
                 .pointerInput(offlineLock, exoPlayer) {
-                    if (offlineLock == PlayerLock.FULL) return@pointerInput
+                    if (offlineFullLocked) {
+                        detectTapGestures(onTap = { offlineLockIconTick += 1 })
+                        return@pointerInput
+                    }
                     playbackGestures(exoPlayer,
                         onTap = {
                             isOfflineControllerVisible = !isOfflineControllerVisible
@@ -6372,11 +6604,26 @@ fun OfflinePlayerScreen(
             }
         }
 
-        if (!isOfflineInPip && (isOfflineControllerVisible || offlineLock == PlayerLock.FULL)) {
-            PlayerLockControl(offlineLock, display.fullLock, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 56.dp, end = 10.dp)) {
+        if (!isOfflineInPip && (offlineLockIconVisible || (isOfflineControllerVisible && !offlineFullLocked))) {
+            PlayerLockControl(
+                lock = offlineLock,
+                preferFull = display.fullLock,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, end = 10.dp)
+                    .then(if (offlineFullLocked && offlineLockIconVisible) Modifier.padding(4.dp) else Modifier)
+            ) {
                 offlineLock = it
                 offlineGestureHud = null
-                isOfflineControllerVisible = it != PlayerLock.FULL
+                if (it == PlayerLock.FULL) {
+                    isOfflineControllerVisible = false
+                    offlineLockIconVisible = true
+                    offlineLockIconTick += 1
+                } else {
+                    isOfflineControllerVisible = true
+                    offlineLockIconVisible = false
+                }
             }
         }
         PlayerGestureHud(
@@ -6401,7 +6648,10 @@ fun OfflinePlayerScreen(
                 subtitleBackground = display.background, onSubtitleBackground = { display.background = it },
                 subtitlePosition = display.position, onSubtitlePosition = { display.position = it },
                 subtitleDelayMs = offlineDelay, onSubtitleDelay = { offlineDelay = it },
-                onDismiss = { activeOfflineSheet = null }, extra = { PlaybackPreferences(display) }
+                onDismiss = { activeOfflineSheet = null },
+                display = display,
+                surround = offlineSurroundProcessor,
+                extraPlayback = { PlaybackPreferences(display) }
             )
         }
     }

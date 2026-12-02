@@ -18,8 +18,8 @@ android {
     applicationId = "app.cinevault.classic"
     minSdk = 24
     targetSdk = 36
-    versionCode = 15
-    versionName = "4.8.1"
+    versionCode = 16
+    versionName = "5.0"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")
@@ -71,7 +71,13 @@ android {
   }
 }
 
-
+kotlin {
+  compilerOptions {
+    // Media3's audio sink / renderers extension points are all @UnstableApi, which is a
+    // RequiresOptIn(ERROR) annotation. The player code opts in explicitly at each call site.
+    freeCompilerArgs.add("-opt-in=androidx.media3.common.util.UnstableApi")
+  }
+}
 
 googleServices {
   missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN
