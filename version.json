@@ -1,7 +1,7 @@
 {
-  "versionName": "4.8.1",
-  "versionCode": 15,
+  "versionName": "5.0",
+  "versionCode": 16,
   "forceUpdate": false,
-  "changelog": "\u2022 Fixed MovieBox search\n\u2022 Fixed No Episodes Found in TV series\n\u2022 Improved season and episode detection\n\u2022 Improved provider compatibility and error handling\n\u2022 In-app update now shows download size, and can cancel and retry",
-  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v4.8.1/CineVault.apk"
+  "changelog": "\u2022 Live TV playback is more reliable: automatic retries, better buffering and reconnection\n\u2022 India and India (Geo-Locked) are now one IN entry that loads both collections\n\u2022 Live TV search now covers both Indian collections at once\n\u2022 New Home provider switcher and a Virtual 5.1 category\n\u2022 Playback sheet now splits speed, quality, audio and subtitles into four categories\n\u2022 Audio and Subtitles are now separate tabs\n\u2022 More compact Home spacing and a shorter trending banner\n\u2022 Fixed Full Lock\n\u2022 MovieBox, AniFam, Live TV, Cast, PiP and your saved data are unchanged",
+  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.0/CineVault.apk"
 }
