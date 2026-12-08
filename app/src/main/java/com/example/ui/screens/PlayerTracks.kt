@@ -27,6 +27,66 @@ internal suspend fun PointerInputScope.playbackGestures(player: ExoPlayer, onTap
         })
 }
 
+/**
+ * YouTube-style progressive tapping.
+ *
+ * A tap sequence keeps its own counter: every tap after the first seeks another
+ * five seconds in the same direction and the HUD reports the accumulated amount
+ * (5, 10, 15 … capped at 90). Changing side starts a fresh count, so an earlier
+ * rewind is never double-counted. A single tap still only toggles the controls,
+ * and a 500 ms hold keeps the existing 2x speed gesture.
+ */
+internal suspend fun PointerInputScope.progressiveTapGestures(
+    player: ExoPlayer,
+    onSingleTap: (Offset) -> Unit,
+    onCenterDoubleTap: () -> Unit,
+    onSeekStep: (left: Boolean, accumulatedSeconds: Int) -> Unit
+) {
+    var streak = 0
+    var accumulated = 0
+    var lastLeft: Boolean? = null
+    var lastTapAt = 0L
+    var previousSpeed: Float? = null
+    detectTapGestures(
+        // onDoubleTap is deliberately absent: every tap must be reported immediately so
+        // the third, fourth … tap can extend the same gesture. A double-tap handler would
+        // consume only pairs and make the 5/10/15 second ladder impossible.
+        onTap = { offset ->
+            val now = System.currentTimeMillis()
+            if (now - lastTapAt > 420L) {
+                streak = 0
+                accumulated = 0
+                lastLeft = null
+            }
+            lastTapAt = now
+            streak++
+            if (streak == 1) {
+                onSingleTap(offset)
+            } else {
+                val left = offset.x < size.width * 0.35f
+                val right = offset.x > size.width * 0.65f
+                if (!left && !right) {
+                    if (streak == 2) onCenterDoubleTap()
+                } else {
+                    accumulated = if (lastLeft == null || lastLeft == left) accumulated + 5 else 5
+                    lastLeft = left
+                    onSeekStep(left, accumulated.coerceAtMost(90))
+                }
+            }
+        },
+        onLongPress = {
+            previousSpeed = player.playbackParameters.speed
+            player.setPlaybackSpeed(2f)
+        },
+        onPress = {
+            try { tryAwaitRelease() } finally {
+                previousSpeed?.let(player::setPlaybackSpeed)
+                previousSpeed = null
+            }
+        }
+    )
+}
+
 /** Groups from the prepared media item, including adaptive stream audio and embedded captions. */
 @Composable
 internal fun StreamTracks(player: ExoPlayer, type: Int, onSelect: (String?) -> Unit = {}) {

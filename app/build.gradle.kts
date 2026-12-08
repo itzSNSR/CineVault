@@ -18,8 +18,8 @@ android {
     applicationId = "app.cinevault.classic"
     minSdk = 24
     targetSdk = 36
-    versionCode = 16
-    versionName = "5.0"
+    versionCode = 17
+    versionName = "5.1"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")
@@ -88,6 +88,8 @@ googleServices {
 // This makes it easy to add them back in the future if needed.
 dependencies {
   testImplementation("junit:junit:4.13.2")
+  // Real org.json for plain JVM unit tests; the android.jar stubs only throw.
+  testImplementation("org.json:json:20240303")
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
@@ -113,6 +115,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.coil.svg)
+  implementation(libs.lottie.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.appcheck.recaptcha)

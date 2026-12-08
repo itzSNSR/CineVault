@@ -1,7 +1,7 @@
 {
-  "versionName": "5.0",
-  "versionCode": 16,
+  "versionName": "5.1",
+  "versionCode": 17,
   "forceUpdate": false,
-  "changelog": "\u2022 Live TV playback is more reliable: automatic retries, better buffering and reconnection\n\u2022 India and India (Geo-Locked) are now one IN entry that loads both collections\n\u2022 Live TV search now covers both Indian collections at once\n\u2022 New Home provider switcher and a Virtual 5.1 category\n\u2022 Playback sheet now splits speed, quality, audio and subtitles into four categories\n\u2022 Audio and Subtitles are now separate tabs\n\u2022 More compact Home spacing and a shorter trending banner\n\u2022 Fixed Full Lock\n\u2022 MovieBox, AniFam, Live TV, Cast, PiP and your saved data are unchanged",
-  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.0/CineVault.apk"
+  "changelog": "\u2022 Brand-new cinematic app intro with smoothly animated transitions and floating icons\n\u2022 Improved app startup experience\n\u2022 Live TV: fixed multiple previously unavailable channels\n\u2022 Live TV: improved channel loading and playback reliability\n\u2022 Downloads: fixed pause and resume issues\n\u2022 Player: improved pinch-to-zoom and fixed fullscreen rotation\n\u2022 Improved playback compatibility and overall stability\n\u2022 MovieBox, AniFam, Live TV, Cast, PiP and your saved data are unchanged",
+  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.1/CineVault-v5.1.apk"
 }

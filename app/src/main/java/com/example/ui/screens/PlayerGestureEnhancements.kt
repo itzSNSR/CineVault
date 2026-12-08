@@ -198,6 +198,45 @@ fun Modifier.playerDragGestures(
 
 private enum class Mode { None, Brightness, Volume, Seek, Blocked }
 
+/**
+ * Two-finger pinch/pan for the video surface. Single-pointer events are ignored
+ * completely, so brightness, volume, seek drags and taps keep working unchanged.
+ */
+internal fun Modifier.playerPinchZoom(
+    enabled: Boolean,
+    onTransform: (zoomFactor: Float, pan: androidx.compose.ui.geometry.Offset) -> Unit
+): Modifier = composed {
+    pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            var lastDistance = 0f
+            var sawMultiTouch = false
+            while (true) {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.size < 2) {
+                    if (sawMultiTouch || event.changes.none { it.pressed }) break
+                    continue
+                }
+                sawMultiTouch = true
+                val first = pressed[0]
+                val second = pressed[1]
+                val distance = (first.position - second.position).getDistance().coerceAtLeast(1f)
+                if (lastDistance == 0f) {
+                    lastDistance = distance
+                    continue
+                }
+                val factor = distance / lastDistance
+                lastDistance = distance
+                val pan = (first.positionChange() + second.positionChange()) / 2f
+                first.consume()
+                second.consume()
+                onTransform(factor, pan)
+            }
+        }
+    }
+}
+
 @Composable
 fun PlayerGestureHud(
     hud: PlayerGestureHud?,

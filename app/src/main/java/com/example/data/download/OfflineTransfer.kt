@@ -30,19 +30,20 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
     private fun update(change: (JSONObject) -> Unit) = DownloadQueue.update(context, job, change)
 
     private fun request(url: String, range: String? = null, validator: String? = null): Response {
-        val builder = Request.Builder().url(url)
+        val builder = Request.Builder().url(url).tag(Int::class.javaObjectType, id)
         headers.keys().forEach { builder.header(it, headers.getString(it)) }
         builder.header("Accept-Encoding", "identity")
         range?.let { builder.header("Range", it) }
         validator?.let { builder.header("If-Range", it) }
         val call = client.newCall(builder.build())
-        DownloadQueue.track(id, call)
+        DownloadQueue.track(context, job, call)
         return call.execute()
     }
 
     private fun Response.checkHttp() {
         if (isSuccessful) return
         val message = "HTTP $code ${this.message}"
+        if (code == 401 || code == 403 || code == 410) throw InvalidMedia("Download link denied or expired (HTTP $code). Select this quality again to refresh it. Partial download kept.")
         if (code == 408 || code == 429 || code in 500..599) throw IOException(message)
         throw InvalidMedia(message)
     }
@@ -66,6 +67,7 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
         val published = job.optString("output").takeIf { it.isNotEmpty() }?.let(::File)
         if (published?.isFile == true && !part.exists()) {
             verifyVideo(published)
+            MultiConnectionTransfer.pieces(part, job.optInt("rangeCount")).forEach { it.delete() }
             complete()
             return
         }
@@ -75,81 +77,7 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
         if (isHls) {
             request(source).use { mediaPlaylist(it) }
         } else {
-            val offset = part.length()
-            val validator = job.optString("validator").takeIf { it.isNotBlank() }
-            val resume = offset > 0 && validator != null
-            val connections = DownloadPreferences.current.connectionsPerDownload.coerceIn(1, 8)
-            if (!resume && connections > 1) {
-                // Probe the representation first. Only a server that answers a
-                // one-byte range with the exact total is trusted with parallel
-                // chunks; everything else keeps the proven single-stream path.
-                var total = -1L
-                var playlist = false
-                request(source).use { response ->
-                    response.checkHttp()
-                    if (response.code == 200 && response.peekBody(16).string().trimStart('\uFEFF').startsWith("#EXTM3U")) {
-                        update { it.put("hls", true) }
-                        playlist = true
-                        mediaPlaylist(response)
-                    } else {
-                        val type = response.body?.contentType()?.type
-                        if (type == "text" || response.body?.contentType()?.subtype == "json") {
-                            throw InvalidMedia("Server returned ${response.body?.contentType()} instead of video")
-                        }
-                        total = response.body?.contentLength() ?: -1L
-                    }
-                }
-                if (!playlist) {
-                    val completed = MultiConnectionTransfer.isEligible(connections, 0L, total) &&
-                        MultiConnectionTransfer.download(
-                            part = part,
-                            total = total,
-                            connections = connections,
-                            open = { range -> request(source, range) },
-                            validate = { it.checkHttp() },
-                            onProgress = { bytes ->
-                                progress(bytes, total, if (total > 0) (bytes * 100 / total).toInt().coerceAtMost(99) else -1)
-                            }
-                        )
-                    if (completed) {
-                        update { it.put("total", total).put("validator", "") }
-                    } else {
-                        // Any chunk failure deletes the partial file, so restart
-                        // cleanly on one connection rather than risk a hole.
-                        request(source).use { response ->
-                            response.checkHttp()
-                            if (response.code == 200 && response.peekBody(16).string().trimStart('\uFEFF').startsWith("#EXTM3U")) {
-                                update { it.put("hls", true) }
-                                mediaPlaylist(response)
-                            } else {
-                                DirectFileTransfer.write(response, part, 0, total, "",
-                                    onHeaders = { tag, size -> update { it.put("validator", tag).put("total", size) } },
-                                    onProgress = { bytes, size -> progress(bytes, size, if (size > 0) (bytes * 100 / size).toInt().coerceAtMost(99) else -1) })
-                            }
-                        }
-                    }
-                }
-            } else {
-                request(source, if (resume) "bytes=$offset-" else null, if (resume) validator else null).use { response ->
-                    if (response.code == 416 && resume && response.header("Content-Range") == "bytes */$offset" &&
-                        listOfNotNull(response.header("ETag"), response.header("Last-Modified")).let { it.isEmpty() || validator in it } &&
-                        job.optLong("total", -1) == offset) {
-                        // The full representation was flushed before process death.
-                    } else {
-                        response.checkHttp()
-                        if (response.code == 200 && response.peekBody(16).string().trimStart('\uFEFF').startsWith("#EXTM3U")) {
-                            update { it.put("hls", true) }
-                            mediaPlaylist(response)
-                        } else {
-                            val type = response.body?.contentType()?.type
-                            if (type == "text" || response.body?.contentType()?.subtype == "json") throw InvalidMedia("Server returned ${response.body?.contentType()} instead of video")
-                            DirectFileTransfer.write(response, part, if (resume) offset else 0, job.optLong("total", -1), validator.orEmpty(),
-                                onHeaders = { tag, size -> update { it.put("validator", tag).put("total", size) } },
-                                onProgress = { bytes, size -> progress(bytes, size, if (size > 0) (bytes * 100 / size).toInt().coerceAtMost(99) else -1) })
-                        }
-                    }
-                }
-            }
+            transferFile()
         }
         verifyVideo(part)
         val ext = part.inputStream().use { stream ->
@@ -169,8 +97,73 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
         update {
             if (target.exists() || !part.renameTo(target)) throw IOException("Could not publish completed video")
         }
+        MultiConnectionTransfer.pieces(part, job.optInt("rangeCount")).forEach { it.delete() }
         complete()
     }
+
+    private fun transferFile() {
+        val offset = part.length()
+        val saved = job.optString("validator")
+        val total = job.optLong("total", -1)
+        val width = job.optInt("rangeCount")
+        fun report(bytes: Long, size: Long) = progress(bytes, size,
+            if (size > 0) (bytes * 100 / size).toInt().coerceAtMost(99) else -1)
+        fun parallel(size: Long, count: Int, tag: String) {
+            MultiConnectionTransfer.download(part, size, count, tag,
+                open = { range, validator -> request(source, range, validator) },
+                checkHttp = { it.checkHttp() }, onProgress = { report(it, size) })
+        }
+        if (width > 1) {
+            // A parallel transfer is only resumable when the entity tag and the total length
+            // that produced these pieces are still known. Without them the saved bytes cannot
+            // be validated, so the partial pieces stay on disk for an explicit restart.
+            if (saved.isBlank() || total < MultiConnectionTransfer.MIN_SIZE) throw InvalidMedia(DirectFileTransfer.CANNOT_RESUME)
+            parallel(total, width, saved)
+            return
+        }
+        if (offset > 0 && saved.isBlank()) throw InvalidMedia(DirectFileTransfer.CANNOT_RESUME)
+        val connections = DownloadPreferences.current.connectionsPerDownload.coerceIn(1, 8)
+        val probe = connections > 1 && offset == 0L
+        val range = when {
+            offset > 0 -> "bytes=$offset-"
+            probe -> "bytes=0-0"
+            else -> null
+        }
+        fun sequential(response: Response) {
+            response.checkHttp()
+            if (offset > 0 && response.code != 206) throw InvalidMedia(DirectFileTransfer.CANNOT_RESUME)
+            if (offset == 0L && response.peekBody(16).string().trimStart('\uFEFF').startsWith("#EXTM3U")) {
+                update { it.put("hls", true) }
+                mediaPlaylist(response)
+                return
+            }
+            val type = response.body?.contentType()
+            if (type?.type == "text" || type?.subtype == "json") throw InvalidMedia("Server returned an error document instead of video")
+            DirectFileTransfer.write(response, part, offset, total, saved,
+                onHeaders = { tag, size -> update { it.put("sequential", true).put("validator", tag).put("total", size) } },
+                onProgress = ::report)
+        }
+        request(source, range, saved.takeIf { offset > 0 }).use { response ->
+            if (response.code == 416 && offset > 0 && offset == total &&
+                response.header("Content-Range") == "bytes */$offset" && DirectFileTransfer.validator(response) == saved) return
+            if (!probe || response.code != 206) {
+                sequential(response)
+                return
+            }
+            val probeRange = DirectFileTransfer.range(response, 0, -1, "")
+            val size = response.header("Content-Range")!!.substringAfter('/').toLong()
+            val tag = DirectFileTransfer.validator(response)
+            if (probeRange.last == 0L && size >= MultiConnectionTransfer.MIN_SIZE && tag != null) {
+                update { it.put("validator", tag).put("total", size).put("rangeCount", connections) }
+            }
+        }
+        if (job.optInt("rangeCount") > 1) {
+            parallel(job.getLong("total"), connections, job.getString("validator"))
+        } else {
+            request(source).use(::sequential)
+        }
+    }
+
 
     private fun complete() {
         val captions = job.optJSONArray("captions")
@@ -228,6 +221,7 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
         val fingerprint = MessageDigest.getInstance("SHA-256").digest((media.baseUri + media.mediaSequence +
             parts.joinToString { "${it.url}:${it.byteRangeOffset}:${it.byteRangeLength}:${it.durationUs}:${it.fullSegmentEncryptionKeyUri}:${it.encryptionIV}" }).toByteArray()).joinToString("") { "%02x".format(it) }
         if (job.optString("playlist") != fingerprint) {
+            if (job.optLong("committed") > 0) throw InvalidMedia("The playlist changed. Partial download kept. Cancel and download again to restart.")
             update { it.put("playlist", fingerprint).put("segment", 0).put("committed", 0) }
         }
         val committed = job.optLong("committed")
@@ -252,12 +246,10 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
                     val tasks = batch.map { position ->
                         segmentPool.submit(java.util.concurrent.Callable { fetchSegment(position, parts[position], media) })
                     }
-                    try {
-                        tasks.map { it.get() }
-                    } catch (error: java.util.concurrent.ExecutionException) {
-                        tasks.forEach { it.cancel(true) }
-                        throw (error.cause as? Exception) ?: error
-                    }
+                    // Join every writer before a new generation can reuse its batch files.
+                    val results = tasks.map { runCatching { it.get() } }
+                    results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw (it.cause as? Exception ?: it) }
+                    results.map { it.getOrThrow() }
                 }
                 try {
                     for (offset in prefetched.indices) {
@@ -361,7 +353,14 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
     }
 
     companion object {
-        private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
+        private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS)
+            .eventListener(object : okhttp3.EventListener() {
+                override fun callEnd(call: Call) = release(call)
+                override fun callFailed(call: Call, ioe: IOException) = release(call)
+                private fun release(call: Call) {
+                    call.request().tag(Int::class.javaObjectType)?.let { DownloadQueue.untrack(it, call) }
+                }
+            }).build()
         private val segmentPool = java.util.concurrent.Executors.newCachedThreadPool { runnable ->
             Thread(runnable, "cv-hls-segment").apply { isDaemon = true }
         }

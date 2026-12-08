@@ -12,7 +12,6 @@ import android.os.Looper
 import com.example.ui.viewmodel.ActiveDownload
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /** Durable transfer intent. The platform owns scheduling, the app owns its partial files. */
@@ -34,6 +33,9 @@ object DownloadQueue {
             (it.getString("state") != "Completed" || File(it.optString("output")).isFile) }
         if (existing != null) {
             if (existing.getString("state") == "Failed") {
+                val prior = android.net.Uri.parse(existing.getString("url")).buildUpon().clearQuery().fragment(null).build()
+                val renewed = android.net.Uri.parse(url).buildUpon().clearQuery().fragment(null).build()
+                check(prior == renewed || savedBytes(existing) == 0L) { "The source file changed. Cancel the partial transfer before starting a different file." }
                 existing.put("url", url).put("headers", JSONObject(headers)).put("captions", captionPlan)
                 save(c, existing)
                 resume(c, existing.getInt("id"))
@@ -55,6 +57,7 @@ object DownloadQueue {
     private fun schedule(c: Context, row: JSONObject): Boolean {
         val settings = DownloadPreferences.current
         val job = JobInfo.Builder(row.getInt("id"), ComponentName(c, VideoDownloadService::class.java))
+            .setExtras(android.os.PersistableBundle().apply { putInt("generation", row.getInt("generation")) })
             .setRequiredNetworkType(
                 if (settings.wifiOnly || !settings.allowMobileData) JobInfo.NETWORK_TYPE_UNMETERED
                 else JobInfo.NETWORK_TYPE_ANY
@@ -103,18 +106,21 @@ object DownloadQueue {
 
     /** Enough workers for the maximum parallel limit plus HLS segment prefetch. */
     internal val executor = Executors.newFixedThreadPool(8)
-    internal val calls = ConcurrentHashMap<Int, MutableSet<okhttp3.Call>>()
+    private val calls = mutableMapOf<Int, MutableSet<okhttp3.Call>>()
 
-    internal fun track(id: Int, call: okhttp3.Call) {
-        calls.computeIfAbsent(id) { java.util.Collections.synchronizedSet(LinkedHashSet()) }.add(call)
+    @Synchronized internal fun track(c: Context, row: JSONObject, call: okhttp3.Call) {
+        val id = row.getInt("id")
+        val current = read(c, id)
+        if (current?.optInt("generation") != row.getInt("generation") || current.optString("state") != "Downloading") throw InterruptedException()
+        calls.getOrPut(id) { mutableSetOf() }.add(call)
     }
 
-    internal fun untrack(id: Int, call: okhttp3.Call) {
+    @Synchronized internal fun untrack(id: Int, call: okhttp3.Call) {
         calls[id]?.remove(call)
         if (calls[id]?.isEmpty() == true) calls.remove(id)
     }
 
-    internal fun cancelCalls(id: Int) {
+    @Synchronized internal fun cancelCalls(id: Int) {
         calls.remove(id)?.toList()?.forEach { runCatching { it.cancel() } }
     }
 
@@ -123,8 +129,7 @@ object DownloadQueue {
         for (row in rows(c)) {
             if (row.getString("state") != "Queued") continue
             val id = row.getInt("id")
-            if (scheduler(c).getPendingJob(id) != null) scheduler(c).cancel(id)
-            schedule(c, row)
+            if (scheduler(c).getPendingJob(id) == null) schedule(c, row)
         }
     }
 
@@ -162,6 +167,21 @@ object DownloadQueue {
     internal fun lock(id: Int) = locks[id % locks.size]
     internal fun part(row: JSONObject) = File(row.getString("folder"), ".cv-${row.getInt("id")}.part")
 
+    /**
+     * Bytes that are genuinely on disk. A parallel transfer keeps one file per range, whose
+     * length is the checkpoint, so the row's reported byte counter is never used for it.
+     */
+    internal fun savedBytes(row: JSONObject): Long {
+        val file = part(row)
+        val count = row.optInt("rangeCount")
+        return when {
+            row.optBoolean("hls") -> row.optLong("committed")
+            count in 2..8 -> MultiConnectionTransfer.pieces(file, count).sumOf { it.length() }
+            row.optString("validator").isEmpty() && !row.optBoolean("sequential") -> row.optLong("bytes")
+            else -> file.length()
+        }
+    }
+
     private fun writable(dir: File): Boolean {
         return try {
             if (!dir.isDirectory && !dir.mkdirs()) return false
@@ -187,6 +207,7 @@ object DownloadQueue {
             if (row.getString("state") in listOf("Completed", "Cancelled")) continue
             val folder = File(row.getString("folder"))
             if (writable(folder)) continue
+            if (part(row).exists() || savedBytes(row) > 0 || File(row.optString("output")).isFile) continue
             val relative = if (publicBase != null && folder.absolutePath.startsWith(publicBase.absolutePath + File.separator)) {
                 folder.absolutePath.removePrefix(publicBase.absolutePath + File.separator)
             } else {
@@ -205,7 +226,9 @@ object DownloadQueue {
         executor.execute {
             synchronized(lock(id)) {
                 val row = read(c, id) ?: return@execute
-                if (row.getString("state") == "Cancelled" && (!part(row).exists() || part(row).delete())) {
+                if (row.getString("state") != "Cancelled") return@execute
+                val partials = MultiConnectionTransfer.pieces(part(row), row.optInt("rangeCount")) + part(row)
+                if (partials.all { !it.exists() || it.delete() }) {
                     prefs(c).edit().remove("job_$id").commit()
                 }
             }
@@ -246,14 +269,18 @@ object DownloadQueue {
                 subtitlesBusy -> "Downloading subtitles"
                 state == "Failed" || state == "Retrying" -> "$state · ${row.optString("error")}"
                 state == "Paused" -> "Paused"
+                row.optString("restartReason").isNotEmpty() -> row.optString("restartReason")
                 !online -> "Waiting for network"
                 state == "Downloading" && stalled -> "Waiting for server"
                 state == "Downloading" && row.optInt("percent", -1) <= 0 -> "Resolving source"
                 state == "Queued" && row.optString("error").isNotEmpty() -> "Queued · ${row.optString("error")}"
                 else -> state
             }
-            ActiveDownload(-row.getLong("id"), row.getString("title"), row.optInt("percent", -1),
-                row.optLong("bytes"), row.optLong("total", -1),
+            val bytes = if (state != "Downloading" && !subtitlesBusy && !File(row.optString("output")).isFile) savedBytes(row) else row.optLong("bytes")
+            val total = row.optLong("total", -1)
+            val percent = if (total > 0) (bytes * 100 / total).toInt().coerceIn(0, 99) else row.optInt("percent", -1)
+            ActiveDownload(-row.getLong("id"), row.getString("title"), percent,
+                bytes, total,
                 when (state) { "Paused" -> DM.STATUS_PAUSED; "Failed" -> DM.STATUS_FAILED; "Downloading" -> DM.STATUS_RUNNING; else -> DM.STATUS_PENDING },
                 posterUrl = row.getString("poster"), detail = label,
                 bytesPerSecond = if (!stalled && state == "Downloading") row.optLong("speed") else 0)
@@ -310,6 +337,8 @@ class VideoDownloadService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        val active = running[params.jobId] ?: return true
+        if (params.extras.getInt("generation") != active.extras.getInt("generation")) return false
         running.remove(params.jobId)
         val reason = if (Build.VERSION.SDK_INT >= 31) "Android stop reason ${params.stopReason}" else "Interrupted by Android"
         return DownloadQueue.interrupted(this, params.jobId, reason)

@@ -46,3 +46,18 @@
 
 # 8. Kotlin & Coroutines
 -dontwarn kotlin.reflect.**
+
+# 9. Lottie (startup intro)
+# The intro center logo is a Lottie JSON in res/raw. Lottie parses it reflectively
+# via generated model classes; R8 must not strip or rename them.
+-keep class com.airbnb.lottie.** { *; }
+-dontwarn com.airbnb.lottie.**
+-keep class com.airbnb.lottie.model.** { *; }
+-keep class com.airbnb.lottie.value.** { *; }
+# Lottie composition loading uses java.lang.reflect and JSON keys; keep attributes.
+-keepattributes *Annotation*
+
+# 10. Intro floating icons
+# cinevault_floating_icons.json is parsed with org.json; no reflection contract,
+# so only the raw resources must survive resource shrinking.
+-keep class org.json.** { *; }

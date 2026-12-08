@@ -37,10 +37,10 @@ class DirectFileTransferTest {
         assertArrayEquals(sample, file.readBytes())
     }
 
-    @Test fun ignoredRangeReplacesPartialInsteadOfAppending() {
+    @Test fun ignoredRangePreservesPartialForExplicitRestart() {
         val file = folder.newFile().apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        write(file, 200, sample)
-        assertArrayEquals(sample, file.readBytes())
+        assertThrows(InvalidMedia::class.java) { write(file, 200, sample) }
+        assertArrayEquals(byteArrayOf(1, 2, 3), file.readBytes())
     }
 
     @Test fun mismatchedRangeOrEntityLeavesCheckpointIntact() {

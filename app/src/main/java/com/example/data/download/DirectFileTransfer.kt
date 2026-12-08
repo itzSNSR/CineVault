@@ -8,38 +8,43 @@ import java.io.IOException
 internal class InvalidMedia(message: String) : IOException(message)
 
 internal object DirectFileTransfer {
+    const val CANNOT_RESUME = "Source does not support safe resume or the file changed. Partial download kept. Cancel and download again to restart."
     private val rangePattern = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
+
+    fun validator(response: Response): String? =
+        response.header("ETag")?.takeIf { it.startsWith('"') && it.endsWith('"') }
+            ?: response.header("Last-Modified")?.takeIf { it.isNotBlank() }
+
+    fun range(response: Response, offset: Long, previousTotal: Long, previousValidator: String): LongRange {
+        if (response.code != 206) throw InvalidMedia(CANNOT_RESUME)
+        val match = rangePattern.matchEntire(response.header("Content-Range").orEmpty())
+            ?: throw InvalidMedia("Invalid Content-Range")
+        val (start, end, total) = match.groupValues.drop(1).map { it.toLongOrNull() ?: throw InvalidMedia("Invalid range size") }
+        val length = response.body?.contentLength() ?: -1
+        if (start != offset || end < start || end >= total || previousTotal > 0 && total != previousTotal ||
+            length >= 0 && length != end - start + 1 ||
+            previousValidator.isNotEmpty() && validator(response) != previousValidator ||
+            offset > 0 && previousValidator.isBlank()) throw InvalidMedia(CANNOT_RESUME)
+        return start..end
+    }
+
     fun write(response: Response, part: File, offset: Long, previousTotal: Long, previousValidator: String,
               onHeaders: (String, Long) -> Unit, onProgress: (Long, Long) -> Unit) {
         val body = response.body ?: throw IOException("Server returned no media")
-        val append = response.code == 206
-        val validator = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
-        var rangeEnd = -1L
-        val total = if (append) {
-            val match = rangePattern.matchEntire(response.header("Content-Range").orEmpty())
-                ?: throw InvalidMedia("Server returned an invalid Content-Range")
-            val (start, end, length) = match.groupValues.drop(1).map(String::toLong)
-            rangeEnd = end
-            if (start != offset || end < start || end >= length ||
-                (body.contentLength() >= 0 && body.contentLength() != end - start + 1) ||
-                (offset > 0 && ((previousTotal > 0 && previousTotal != length) ||
-                    (validator != null && validator != previousValidator)))) {
-                throw InvalidMedia("Server returned a different file or an unexpected byte range")
-            }
-            length
-        } else {
-            if (response.code != 200) throw InvalidMedia("Unexpected HTTP ${response.code}")
-            body.contentLength()
-        }
-        FileOutputStream(part, append && offset > 0).use { out ->
-            onHeaders(validator ?: if (append) previousValidator else "", total)
-            var bytes = if (append) offset else 0
+        if (part.length() != offset) throw InvalidMedia("Saved file length changed")
+        if (offset > 0 && response.code != 206) throw InvalidMedia(CANNOT_RESUME)
+        val range = if (response.code == 206) range(response, offset, previousTotal, previousValidator) else null
+        if (range == null && response.code != 200) throw InvalidMedia("Unexpected HTTP ${response.code}")
+        val total = if (range != null) response.header("Content-Range")!!.substringAfter('/').toLong() else body.contentLength()
+        onHeaders(validator(response).orEmpty(), total)
+        FileOutputStream(part, offset > 0).use { out ->
+            var bytes = offset
             val input = body.byteStream()
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                if (append && bytes + count - 1 > rangeEnd) throw InvalidMedia("Server exceeded its declared byte range")
+                if (range != null && count > range.last - bytes + 1) throw InvalidMedia("Server exceeded its declared byte range")
                 DownloadSpeedLimiter.acquire(count)
                 out.write(buffer, 0, count)
                 bytes += count

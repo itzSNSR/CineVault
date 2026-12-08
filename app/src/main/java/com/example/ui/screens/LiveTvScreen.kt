@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.TimeUnit
 
 private val liveHttpClient = OkHttpClient.Builder()
@@ -96,8 +97,20 @@ private val moshi = Moshi.Builder()
     .add(KotlinJsonAdapterFactory())
     .build()
 
-private var fallbackKeysCache: List<FallbackChannelKey>? = null
 private var cachedCountries: List<CountryItem>? = null
+
+private data class ResolvedLiveSource(
+    val url: String, val keys: Map<String, String> = emptyMap(), val protection: LiveDrmInfo? = null,
+    val headers: Map<String, String> = emptyMap(),
+    /**
+     * Raw `__hdnea__` session token for the Jio CDN. The edge rejects it as a query parameter
+     * (HTTP 403) and only accepts it in the `Cookie` request header, so it is carried separately
+     * and attached by the resolving data source to every manifest/segment request.
+     */
+    val sessionToken: String? = null
+)
+
+private class ChannelAccessDenied(status: Int) : java.io.IOException("Channel catalogue denied access (HTTP $status)")
 
 private data class ZioChannelInfo(
     val id: String,
@@ -187,6 +200,222 @@ private fun fetchZioChannels(forceRefresh: Boolean = false): Pair<Map<String, Zi
     } catch (_: Exception) {}
 
     return Pair(cachedZioChannels ?: emptyMap(), cachedZioChannelsByName ?: emptyMap())
+}
+
+private data class PlaylistChannelInfo(
+    val id: String,
+    val name: String,
+    val url: String,
+    val keysMap: Map<String, String>,
+    val cookie: String?,
+    val userAgent: String?
+)
+
+private var cachedPlaylistChannelsById: Map<String, PlaylistChannelInfo>? = null
+private var cachedPlaylistChannelsByName: Map<String, PlaylistChannelInfo>? = null
+private var playlistCacheFetchTime: Long = 0L
+
+/**
+ * The provider publishes channel ids in two disjoint namespaces. The visible catalogue uses
+ * prefixed ids ("jo-1142", "sd-Shalom.in", "sl-sony-ten-3"), while the stream endpoint is keyed
+ * by the bare remainder ("1142", "Shalom.in"). Neither namespace covers the whole catalogue -
+ * the prefixed form answers with an empty `sources` list for most encrypted channels, and the
+ * bare form returns 404 for the rest - so a resolver has to try both forms of the same channel
+ * instead of assuming the catalogue id is the stream id.
+ */
+private fun bareChannelId(id: String): String =
+    Regex("^(jo|sd|sl|fc|ls)-", RegexOption.IGNORE_CASE).replace(id, "").trim()
+
+/** Every id form a channel may be published under, most specific first, without duplicates. */
+private fun channelIdCandidates(id: String): List<String> {
+    val bare = bareChannelId(id)
+    return if (bare.isNotBlank() && bare != id) listOf(id, bare) else listOf(id)
+}
+
+/** Name key used to match catalogue channels against the auxiliary playlists. */
+private fun normalizeChannelName(name: String): String =
+    name.lowercase().replace(Regex("[^a-z0-9]"), "")
+
+/**
+ * Checks whether a resolved stream URL is actually served by its CDN before it is handed to
+ * the player. The details endpoint and the public playlist disagree for part of the catalogue:
+ * one of them can publish a path the edge answers with 404/403 even though the same channel
+ * plays fine through the other, and a name-based playlist match can point at a completely
+ * different channel. A dead manifest URL is terminal in the player (HTTP 404 is treated as
+ * "channel gone", so no retry happens), which is why the candidates are probed here instead.
+ *
+ * Only the manifest is requested, with the same Cookie token and player identity the player
+ * will use, so a 2xx answer is a reliable signal. Any network error is reported as unknown
+ * (null) so that a probe failure never blocks a channel - the player still gets its chance.
+ */
+private fun probeStreamUrl(url: String, token: String?, userAgent: String): Boolean? {
+    return try {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "*/*")
+            .apply { if (!token.isNullOrBlank()) header("Cookie", "__hdnea__=$token") }
+            .build()
+        liveHttpClient.newCall(request).execute().use { response ->
+            when {
+                response.isSuccessful -> true
+                response.code in listOf(401, 403) -> false
+                response.code in listOf(404, 410) -> false
+                // A 5xx or a redirect chain that exhausted may be transient; do not rule the
+                // URL out, let the player try it.
+                else -> null
+            }
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
+ * Picks the first candidate URL whose manifest is actually served, keeping [primary] when no
+ * candidate could be verified. Used to arbitrate between the details-endpoint URL and the
+ * playlist URL for the same channel.
+ */
+private fun choosePlayableUrl(
+    primary: String,
+    alternatives: List<String?>,
+    token: String?,
+    userAgent: String
+): String {
+    val distinct = (listOf(primary) + alternatives.filterNotNull())
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    if (distinct.size <= 1) return distinct.firstOrNull() ?: primary
+    // Candidates that differ only by their signing query point at the same media, so there is
+    // nothing to arbitrate and no request is spent on them.
+    val resourceKey = { raw: String ->
+        val parsed = raw.toHttpUrlOrNull()
+        if (parsed != null) "${parsed.scheme}://${parsed.host}${parsed.encodedPath}"
+        else raw.substringBefore('?')
+    }
+    if (distinct.map(resourceKey).distinct().size <= 1) return distinct.first()
+    for (candidate in distinct) {
+        if (probeStreamUrl(candidate, token, userAgent) == true) return candidate
+    }
+    // Nothing verifiably plays; keep the primary so the player reports the real error.
+    return primary
+}
+
+/**
+ * The public channel playlist is the only catalogue that publishes the ClearKey pairs
+ * (`#KODIPROP:inputstream.adaptive.license_key`) and the per-channel `__hdnea__` cookie
+ * for encrypted Jio channels. The channel-details endpoint returns `drm = null` for those
+ * channels, so without this source the player resolves a ClearKey MPD with an empty
+ * key set and the DASH session has nothing to license the manifest KIDs with.
+ *
+ * This only supplies key/token/UA material for channels CineVault already shows; it does
+ * not add any channel list, category or screen of its own.
+ */
+private fun fetchPlaylistChannels(
+    forceRefresh: Boolean = false
+): Pair<Map<String, PlaylistChannelInfo>, Map<String, PlaylistChannelInfo>> {
+    val now = System.currentTimeMillis()
+    val existingById = cachedPlaylistChannelsById
+    val existingByName = cachedPlaylistChannelsByName
+    if (!forceRefresh && existingById != null && existingByName != null && (now - playlistCacheFetchTime < 10 * 60 * 1000L)) {
+        return Pair(existingById, existingByName)
+    }
+
+    val byId = mutableMapOf<String, PlaylistChannelInfo>()
+    val byName = mutableMapOf<String, PlaylistChannelInfo>()
+
+    try {
+        val req = Request.Builder()
+            .url("https://livetgtv.lovable.app/api/public/playlist.m3u?t=$now")
+            .header("Cache-Control", "no-cache, no-store, must-revalidate")
+            .header("Pragma", "no-cache")
+            .build()
+        val resp = liveHttpClient.newCall(req).execute()
+        if (resp.isSuccessful) {
+            val content = resp.body?.string() ?: ""
+            if (content.isNotBlank()) {
+                val idRegex = Regex("""tvg-id="([^"]*)"""")
+                val nameRegex = Regex("""tvg-name="([^"]*)"""")
+                var currentId = ""
+                var currentName = ""
+                var currentKeys = mutableMapOf<String, String>()
+                var currentCookie: String? = null
+                var currentUserAgent: String? = null
+
+                fun flush(currentUrl: String) {
+                    if (currentId.isBlank() && currentName.isBlank()) return
+                    val info = PlaylistChannelInfo(
+                        id = currentId,
+                        name = currentName,
+                        url = currentUrl,
+                        keysMap = currentKeys.toMap(),
+                        cookie = currentCookie,
+                        userAgent = currentUserAgent
+                    )
+                    if (currentId.isNotBlank()) byId[currentId] = info
+                    if (currentName.isNotBlank()) {
+                        val norm = currentName.lowercase().replace(Regex("[^a-z0-9]"), "")
+                        if (norm.isNotBlank()) byName[norm] = info
+                    }
+                }
+
+                for (line in content.lines()) {
+                    val trimmed = line.trim()
+                    when {
+                        trimmed.startsWith("#EXTINF:") -> {
+                            currentId = idRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: ""
+                            currentName = nameRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+                                ?.takeIf { it.isNotBlank() }
+                                ?: trimmed.substringAfterLast(',').trim()
+                            currentKeys = mutableMapOf()
+                            currentCookie = null
+                            currentUserAgent = null
+                        }
+                        trimmed.startsWith("#KODIPROP:inputstream.adaptive.license_key=") -> {
+                            trimmed.substringAfter("license_key=").trim().split(",").forEach { pair ->
+                                val parts = pair.split(":")
+                                if (parts.size >= 2) {
+                                    val kid = parts[0].trim()
+                                    val key = parts[1].trim()
+                                    if (kid.isNotBlank() && key.isNotBlank()) currentKeys[kid] = key
+                                }
+                            }
+                        }
+                        trimmed.startsWith("#EXTVLCOPT:http-user-agent=") -> {
+                            currentUserAgent = trimmed.substringAfter("http-user-agent=").trim()
+                                .takeIf { it.isNotBlank() }
+                        }
+                        trimmed.startsWith("http://") || trimmed.startsWith("https://") -> {
+                            flush(trimmed)
+                            currentId = ""
+                            currentName = ""
+                            currentKeys = mutableMapOf()
+                            currentCookie = null
+                            currentUserAgent = null
+                        }
+                        trimmed.contains("__hdnea__=") -> {
+                            if (currentCookie == null) {
+                                currentCookie = trimmed.substringAfter("__hdnea__=")
+                                    .substringBefore('"').substringBefore('}').substringBefore(';')
+                                    .substringBefore(' ').trim().takeIf { it.isNotBlank() }
+                            }
+                        }
+                    }
+                }
+
+                if (byId.isNotEmpty() || byName.isNotEmpty()) {
+                    cachedPlaylistChannelsById = byId
+                    cachedPlaylistChannelsByName = byName
+                    playlistCacheFetchTime = now
+                }
+            }
+        }
+    } catch (_: Exception) {}
+
+    return Pair(cachedPlaylistChannelsById ?: emptyMap(), cachedPlaylistChannelsByName ?: emptyMap())
 }
 
 private var cachedManishChannels: List<ManishWorkerChannelItem>? = null
@@ -281,22 +510,6 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
     // "India Geo-Locked" country entry.
     LaunchedEffect(Unit) {
         viewModel.mergeLegacyLiveTvCountryFavorites()
-    }
-
-    // Pre-warm ClearKey database in background so first channel tap is instant
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            if (fallbackKeysCache == null) {
-                try {
-                    val fReq = Request.Builder().url("https://jjtvxweb.pages.dev/jstr4web.json").build()
-                    val fResp = liveHttpClient.newCall(fReq).execute()
-                    val fBody = fResp.body?.string() ?: ""
-                    val listType = Types.newParameterizedType(List::class.java, FallbackChannelKey::class.java)
-                    val fAdapter = moshi.adapter<List<FallbackChannelKey>>(listType)
-                    fallbackKeysCache = fAdapter.fromJson(fBody)
-                } catch (_: Exception) {}
-            }
-        }
     }
 
     // Load channels whenever selected country changes
@@ -417,6 +630,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                                     directKeyId = item.keyId?.trim(),
                                     directKey = item.key?.trim(),
                                     directCookie = item.cookie?.trim(),
+                                    headers = item.headers.orEmpty(),
                                     isDirectWorker = true
                                 )
                             }
@@ -469,62 +683,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                         )
                     }
 
-                    val seenNormNames = mutableSetOf<String>()
-                    val mergedChannels = mutableListOf<UnifiedChannel>()
-
-                    // Fold every Indian collection into one list. Priority order is kept, and a
-                    // channel that appears in more than one collection is stored once while its
-                    // other playable URLs stay attached as internal alternates, so a failing
-                    // primary source can fall back without ever showing a duplicate tile.
-                    fun addMerged(incoming: List<UnifiedChannel>) {
-                        for (ch in incoming) {
-                            val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                            if (norm.isBlank()) {
-                                // No usable name to compare against; keep the channel visible.
-                                mergedChannels.add(ch)
-                                continue
-                            }
-                            if (seenNormNames.add(norm)) {
-                                mergedChannels.add(ch)
-                            } else {
-                                val idx = mergedChannels.indexOfFirst {
-                                    it.name.lowercase().replace(Regex("[^a-z0-9]"), "") == norm
-                                }
-                                if (idx < 0) continue
-                                val existing = mergedChannels[idx]
-                                val allUrls = (existing.alternateStreamUrls + existing.streamUrl +
-                                    ch.alternateStreamUrls + ch.streamUrl)
-                                    .filter { it.isNotBlank() }
-                                    .distinct()
-                                val primary = existing.streamUrl.ifBlank { allUrls.firstOrNull() ?: "" }
-                                mergedChannels[idx] = existing.copy(
-                                    logo = existing.logo?.takeIf { it.isNotBlank() } ?: ch.logo,
-                                    streamUrl = primary,
-                                    alternateStreamUrls = allUrls.filter { it != primary },
-                                    directKeyId = existing.directKeyId ?: ch.directKeyId,
-                                    directKey = existing.directKey ?: ch.directKey,
-                                    directCookie = existing.directCookie ?: ch.directCookie
-                                )
-                            }
-                        }
-                    }
-
-                    // 1. Primary Lovable Jio channels
-                    addMerged(jioChannels)
-
-                    // 2. Manish worker channels (adds Sun TV network, ETV network, TNT Sports, and unique channels)
-                    addMerged(manishChannels)
-
-                    // 3. Sony LIV channels
-                    addMerged(mappedSonyChannels)
-
-                    // 4. FanCode channels
-                    addMerged(fancodeChannels)
-
-                    // 5. iptv-org India channels (previously the separate "India" entry)
-                    addMerged(iptvChannels)
-
-                    mergedChannels
+                    mergeIndianChannels(listOf(jioChannels, manishChannels, mappedSonyChannels, fancodeChannels, iptvChannels))
                 } else {
                     // M3U stream catalog from iptv-org
                     val countryParam = selectedCountryCode.lowercase()
@@ -882,6 +1041,7 @@ private fun parseM3uChannels(content: String): List<UnifiedChannel> {
     var currentName = ""
     var currentLogo: String? = null
     var currentGroup = "General"
+    val headers = mutableMapOf<String, String>()
 
     val logoRegex = Regex("""tvg-logo="([^"]*)"""")
     val groupRegex = Regex("""group-title="([^"]*)"""")
@@ -889,6 +1049,7 @@ private fun parseM3uChannels(content: String): List<UnifiedChannel> {
     for (line in lines) {
         val trimmed = line.trim()
         if (trimmed.startsWith("#EXTINF:")) {
+            headers.clear()
             channelId = tvgId.find(trimmed)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
             currentLogo = logoRegex.find(trimmed)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
             val rawGroup = groupRegex.find(trimmed)?.groupValues?.get(1)?.trim() ?: ""
@@ -896,6 +1057,10 @@ private fun parseM3uChannels(content: String): List<UnifiedChannel> {
             currentGroup = rawGroup.split(";").firstOrNull()?.trim()?.ifBlank { "General" } ?: "General"
             val commaIdx = trimmed.lastIndexOf(',')
             currentName = if (commaIdx != -1) trimmed.substring(commaIdx + 1).trim() else "Live Channel"
+        } else if (trimmed.startsWith("#EXTVLCOPT:http-referrer=")) {
+            headers["Referer"] = trimmed.substringAfter('=')
+        } else if (trimmed.startsWith("#EXTVLCOPT:http-user-agent=")) {
+            headers["User-Agent"] = trimmed.substringAfter('=')
         } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             if (currentName.isNotEmpty()) {
                 channels.add(
@@ -906,6 +1071,7 @@ private fun parseM3uChannels(content: String): List<UnifiedChannel> {
                         logo = currentLogo,
                         category = currentGroup,
                         streamUrl = trimmed,
+                        headers = headers.toMap(),
                         isJioTv = false
                     )
                 )
@@ -1317,13 +1483,18 @@ fun UnifiedLiveTvPlayerDialog(
     // channels that only decode with a software (or a specific hardware) codec still start.
     val exoPlayer = remember(display.decoder) {
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            // Live TV must start quickly. A 20 s minimum buffer made a healthy but slow
+            // Indian CDN edge look like a dead channel for half a minute, and the old
+            // 22 s watchdog could fire while that buffer was still filling. A short
+            // start threshold plus a modest forward buffer starts playback in seconds
+            // while still absorbing normal jitter.
             .setBufferDurationsMs(
-                /* minBufferMs = */ 20000,
-                /* maxBufferMs = */ 45000,
-                /* bufferForPlaybackMs = */ 2000,
-                /* bufferForPlaybackAfterRebufferMs = */ 3000
+                /* minBufferMs = */ 6000,
+                /* maxBufferMs = */ 30000,
+                /* bufferForPlaybackMs = */ 1200,
+                /* bufferForPlaybackAfterRebufferMs = */ 2000
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
@@ -1413,8 +1584,26 @@ fun UnifiedLiveTvPlayerDialog(
     var stallJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     // Single registered player listener to avoid memory leaks & duplicate callbacks
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, channel.id) {
+        val analytics = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onLoadError(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                error: java.io.IOException,
+                wasCanceled: Boolean
+            ) {
+                val status = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()?.responseCode
+                android.util.Log.w("CineVaultLive", "Load type=${mediaLoadData.dataType} http=$status error=${error.javaClass.simpleName} cancelled=$wasCanceled")
+            }
+        }
+        exoPlayer.addAnalyticsListener(analytics)
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                android.util.Log.w("CineVaultLive", "First frame rendered")
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     stallJob?.cancel()
@@ -1431,7 +1620,9 @@ fun UnifiedLiveTvPlayerDialog(
                 stallJob?.cancel()
                 // Decoder and DRM failures are deterministic: retrying the same stream produces the
                 // same failure, so report an honest reason instead of burning the retry budget.
-                val isDeterministic = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                val cryptoError = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<android.media.MediaCodec.CryptoException>().firstOrNull()
+                val drmFailure = cryptoError != null || error.errorCode in 6000..6999
+                val isDeterministic = drmFailure || error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                     error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ||
                     error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED ||
                     error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED ||
@@ -1439,12 +1630,15 @@ fun UnifiedLiveTvPlayerDialog(
                     error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR
                 // An HTTP 404 means the channel is gone; a 403 usually means the token expired, so
                 // only the 403 case is worth re-resolving.
-                val httpCode = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                val httpCode = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()?.responseCode
+                val denied = httpCode in listOf(401, 403, 451)
                 val isGone = httpCode == 404 || httpCode == 410
                 if (!isDeterministic && !isGone) {
                     // Try the other Indian collection's stream for this channel before spending a
                     // retry on the same source that just failed.
-                    val alternateCount = channel.alternateStreamUrls.count { it.isNotBlank() }
+                    val alternateCount = if (denied) 0 else channel.alternateSources.size
                     if (alternateAttempt < alternateCount) {
                         alternateAttempt++
                         isResolving = true
@@ -1455,8 +1649,9 @@ fun UnifiedLiveTvPlayerDialog(
                         return
                     }
                 }
-                if (!isDeterministic && !isGone && attemptCount < maxAttempts) {
+                if (!denied && !isDeterministic && !isGone && attemptCount < maxAttempts) {
                     attemptCount++
+                    alternateAttempt = 0
                     isResolving = true
                     playerCoroutineScope.launch {
                         // Back off a little longer after each failure so a recovering token
@@ -1471,15 +1666,19 @@ fun UnifiedLiveTvPlayerDialog(
                     }
                 } else {
                     val reason = when {
+                        cryptoError?.errorCode == android.media.MediaCodec.CryptoException.ERROR_NO_KEY ->
+                            "The broadcaster license for this stream is unavailable"
                         error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED ||
                             error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR ->
                             "The channel's protected stream could not be authorised"
                         error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED ||
                             error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED ->
                             "This device does not support the channel's protection"
+                        drmFailure -> "The protected stream could not be authorised (${error.errorCodeName})"
                         isDeterministic -> "This device cannot decode the channel's video format"
                         httpCode == 404 || httpCode == 410 -> "This channel is currently offline"
-                        httpCode == 403 || httpCode == 401 -> "The channel authorisation expired"
+                        httpCode == 403 || httpCode == 401 -> "The channel server denied access (HTTP $httpCode)"
+                        httpCode == 451 -> "The broadcaster reports a legal restriction (HTTP 451)"
                         error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
                             "The channel server refused the request (HTTP error)"
                         error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
@@ -1511,6 +1710,7 @@ fun UnifiedLiveTvPlayerDialog(
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
+            exoPlayer.removeAnalyticsListener(analytics)
             stallJob?.cancel()
         }
     }
@@ -1527,16 +1727,20 @@ fun UnifiedLiveTvPlayerDialog(
                 while (isActive) {
                     kotlinx.coroutines.delay(2_500L)
                     if (exoPlayer.playbackState == Player.STATE_READY) break
+                    // Resolution has its own HTTP deadlines. There can only be player
+                    // buffer progress after a media source has been prepared.
+                    if (exoPlayer.playbackState != Player.STATE_BUFFERING) continue
                     val buffered = exoPlayer.bufferedPosition
                     idleFor = if (buffered > lastBuffered) 0L else idleFor + 2_500L
                     lastBuffered = buffered
                     if (idleFor < 15_000L) continue
 
-                    if (alternateAttempt < channel.alternateStreamUrls.count { it.isNotBlank() }) {
+                    if (alternateAttempt < channel.alternateSources.size) {
                         alternateAttempt++
                         streamResolutionKey = System.currentTimeMillis()
                     } else if (attemptCount < maxAttempts) {
                         attemptCount++
+                        alternateAttempt = 0
                         streamResolutionKey = System.currentTimeMillis()
                     } else {
                         resolveError = "Unable to play this channel. The stream stopped responding. Try another channel or retry shortly."
@@ -1556,46 +1760,49 @@ fun UnifiedLiveTvPlayerDialog(
     }
 
     // Resolve stream and initiate playback whenever channel changes or retry/reload triggered
-    LaunchedEffect(channel.id, streamResolutionKey) {
+    LaunchedEffect(channel.id, streamResolutionKey, exoPlayer) {
         isResolving = true
         resolveError = null
         videoResolution = null
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
 
-        var resolvedData: Pair<String, Map<String, String>>? = null
+        val source = channel.alternateSources.getOrNull(alternateAttempt - 1) ?: channel
+        var resolvedData: ResolvedLiveSource? = null
         var lastException: Exception? = null
 
         try {
             resolvedData = withContext(Dispatchers.IO) {
-                // Unified India keeps the playable URL of every collection a channel came from.
-                // A source that refuses playback is skipped by rotating the alternate list, which
-                // keeps the channel usable without showing a duplicate tile for it.
-                val alternates = channel.alternateStreamUrls.filter { it.isNotBlank() }.distinct()
-                if (alternateAttempt in 1..alternates.size) {
-                    val alt = alternates[(alternateAttempt - 1) % alternates.size]
-                    return@withContext Pair(alt, emptyMap())
-                }
-                if (channel.isJioTv) {
+                if (source.isJioTv) {
                     var url: String? = null
+                    // Second-best URL for this channel, tried on the retry attempts when the
+                    // preferred one keeps failing on the device. Sources disagree for part of the
+                    // catalogue: the details endpoint and the playlist can publish different CDN
+                    // paths for the same id, and only one of them may be among the signed edges.
+                    var alternateUrl: String? = null
                     val keysMap = mutableMapOf<String, String>()
+                    var drm: LiveDrmInfo? = null
+                    var sourceHeaders = source.headers
                     var primaryApiSucceeded = false
                     var primaryApiError: Exception? = null
+                    // The signed Jio CDN token travels as a Cookie header, never as query
+                    // parameter; see ResolvedLiveSource.sessionToken.
+                    var sessionToken: String? = null
 
                     // Attempts alternate between the primary resolution path and the cached
                     // backup playlists. From the 3rd attempt on the local catalogs are refreshed,
                     // because their __hdnea__ tokens expire after a few minutes and a stale token
                     // is the single most common reason a channel "fails after several attempts".
-                    val tryPrimary = attemptCount < 2 || attemptCount >= 3
+                    val tryPrimary = source.isDirectWorker || alternateAttempt > 0 || attemptCount != 2
                     val forceRefreshCatalogs = attemptCount >= 3
 
                     // Branch A: Direct Worker channel (e.g. Sun TV network, ETV, TNT Sports from Manish Worker)
-                    if (channel.isDirectWorker && channel.streamUrl.isNotBlank() && tryPrimary) {
-                        url = channel.streamUrl
+                    if (source.isDirectWorker && source.streamUrl.isNotBlank() && tryPrimary) {
+                        url = source.streamUrl
 
                         // Parse DRM ClearKey(s)
-                        val dKeyId = channel.directKeyId
-                        val dKey = channel.directKey
+                        val dKeyId = source.directKeyId
+                        val dKey = source.directKey
                         if (!dKeyId.isNullOrBlank() && dKeyId.contains(":")) {
                             dKeyId.split(",").forEach { pair ->
                                 val parts = pair.split(":")
@@ -1607,58 +1814,15 @@ fun UnifiedLiveTvPlayerDialog(
                             keysMap[dKeyId] = dKey
                         }
 
-                        // Fallback to ClearKey database lookup if empty
-                        if (keysMap.isEmpty()) {
-                            val match = fallbackKeysCache?.find { it.id == channel.id }
-                            if (match != null) {
-                                if (!match.keyId.isNullOrBlank() && !match.key.isNullOrBlank()) {
-                                    keysMap[match.keyId] = match.key
-                                }
-                                match.keys?.forEach { pair ->
-                                    if (!pair.keyId.isNullOrBlank() && !pair.key.isNullOrBlank()) {
-                                        keysMap[pair.keyId] = pair.key
-                                    }
-                                }
-                            }
-                        }
-
-                        // Extract token or borrow active token for Jio CDN streams
-                        var token = if (url.contains("__hdnea__")) {
+                        // Only use session data supplied with this source. The CDN only honours
+                        // the token in the Cookie header, so it is carried out of band instead of
+                        // being appended to the signed URL.
+                        val token = if (url.contains("__hdnea__")) {
                             url.substringAfter("__hdnea__=").substringBefore("&")
-                        } else if (!channel.directCookie.isNullOrBlank() && channel.directCookie.contains("__hdnea__=") && !channel.directCookie.contains("error code")) {
-                            channel.directCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
+                        } else if (!source.directCookie.isNullOrBlank() && source.directCookie.contains("__hdnea__=") && !source.directCookie.contains("error code")) {
+                            source.directCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
                         } else ""
-
-                        // Jio CDN edges require the token that was minted for this channel. A token
-                        // minted for another channel is path/ACL bound and is rejected, so only
-                        // this channel's own metadata is used before falling back to cookies.json.
-                        if (token.isBlank() && (url.contains("jio.com") || url.contains("bpk-tv"))) {
-                            val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
-                            val norm = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                            val ownToken = zioById[channel.id]?.token?.takeIf { it.isNotBlank() }
-                                ?: zioByName[norm]?.token?.takeIf { it.isNotBlank() }
-                            if (!ownToken.isNullOrBlank()) {
-                                token = ownToken
-                            } else {
-                                try {
-                                    val cReq = Request.Builder().url("https://allinonereborn2.online/jstrweb2/cookies.json").build()
-                                    val cResp = liveHttpClient.newCall(cReq).execute()
-                                    val cBody = cResp.body?.string() ?: ""
-                                    val listType = Types.newParameterizedType(List::class.java, Map::class.java)
-                                    val mapAdapter = moshi.adapter<List<Map<String, Any>>>(listType)
-                                    val cookieList = mapAdapter.fromJson(cBody)
-                                    val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
-                                    if (!fullCookie.isNullOrBlank()) {
-                                        token = fullCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
-                                    }
-                                } catch (_: Exception) {}
-                            }
-                        }
-
-                        if (token.isNotBlank() && !url.contains("__hdnea__")) {
-                            val sep = if (url.contains("?")) "&" else "?"
-                            url = "$url${sep}__hdnea__=${android.net.Uri.encode(token)}"
-                        }
+                        if (token.isNotBlank()) sessionToken = token
 
                         primaryApiSucceeded = true
                     }
@@ -1666,103 +1830,144 @@ fun UnifiedLiveTvPlayerDialog(
                     // Branch B: Standard Jio channel
                     // 1st PRIORITY: Lovable API (if attemptCount == 1 and not already resolved)
                     if (!primaryApiSucceeded && tryPrimary) {
+                        // The stream endpoint is keyed by the bare id while the visible catalogue
+                        // publishes prefixed ids, so both forms are tried before giving up. Most
+                        // encrypted channels answer the prefixed form with an empty source list
+                        // but return a full source + ClearKey set for the bare form.
+                        val detailIds = channelIdCandidates(source.id)
                         for (apiAttempt in 1..2) {
-                            try {
-                                val req = Request.Builder()
-                                    .url("https://livetgtv.lovable.app/api/public/channels/${channel.id}")
-                                    .build()
-                                val resp = liveHttpClient.newCall(req).execute()
-                                val body = resp.body?.string() ?: throw Exception("Empty channel response")
-                                val adapter = moshi.adapter(LiveChannelDetailsResponse::class.java)
-                                val details = adapter.fromJson(body) ?: throw Exception("Failed to parse channel info")
-
-                                val sourceUrl = details.sources?.firstOrNull() ?: throw Exception("No stream source available")
-                                url = sourceUrl
-
-                                // Jio CDN edges validate the token against the channel path, so a token
-                                // minted for a different channel returns 403. Try this channel's own
-                                // token before falling back to the shared cookie pool.
-                                var token = if (url.contains("__hdnea__")) {
-                                    url.substringAfter("__hdnea__=").substringBefore("&")
-                                } else ""
-
-                                if (token.isBlank() && (url.contains("jio.com") || url.contains("bpk-tv"))) {
-                                    val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
-                                    val norm = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                                    val ownToken = zioById[channel.id]?.token?.takeIf { it.isNotBlank() }
-                                        ?: zioByName[norm]?.token?.takeIf { it.isNotBlank() }
-                                    if (!ownToken.isNullOrBlank()) {
-                                        token = ownToken
-                                    } else {
-                                        try {
-                                            val cReq = Request.Builder().url("https://allinonereborn2.online/jstrweb2/cookies.json").build()
-                                            val cResp = liveHttpClient.newCall(cReq).execute()
-                                            val cBody = cResp.body?.string() ?: ""
-                                            val listType = Types.newParameterizedType(List::class.java, Map::class.java)
-                                            val mapAdapter = moshi.adapter<List<Map<String, Any>>>(listType)
-                                            val cookieList = mapAdapter.fromJson(cBody)
-                                            val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
-                                            if (!fullCookie.isNullOrBlank()) {
-                                                token = fullCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
-                                            }
-                                        } catch (_: Exception) {}
+                            for (detailId in detailIds) {
+                                try {
+                                    val req = Request.Builder()
+                                        .url("https://livetgtv.lovable.app/api/public/channels/$detailId")
+                                        .build()
+                                    val body = liveHttpClient.newCall(req).execute().use { response ->
+                                        if (response.code in listOf(401, 403, 451)) throw ChannelAccessDenied(response.code)
+                                        if (!response.isSuccessful) throw java.io.IOException("Channel catalogue returned HTTP ${response.code}")
+                                        response.body?.string() ?: throw java.io.IOException("Empty channel response")
                                     }
-                                    if (token.isNotBlank() && !url.contains("__hdnea__")) {
-                                        val sep = if (url.contains("?")) "&" else "?"
-                                        url = "$url${sep}__hdnea__=${android.net.Uri.encode(token)}"
-                                    }
-                                }
+                                    val adapter = moshi.adapter(LiveChannelDetailsResponse::class.java)
+                                    val details = adapter.fromJson(body) ?: throw Exception("Failed to parse channel info")
 
-                                // 1. Primary API clearKeys map (format: {"keyId": "key"})
-                                details.drm?.clearKeys?.forEach { (kid, k) ->
-                                    if (kid.isNotBlank() && k.isNotBlank()) {
-                                        keysMap[kid] = k
-                                    }
-                                }
-
-                                // 2. Primary API keyId & key fields
-                                if (keysMap.isEmpty()) {
-                                    val kId = details.drm?.keyId
-                                    val k = details.drm?.key
-                                    if (!kId.isNullOrBlank() && !k.isNullOrBlank()) {
-                                        keysMap[kId] = k
-                                    }
-                                }
-
-                                // 3. Fallback ClearKey database lookup (jstr4web.json)
-                                if (keysMap.isEmpty()) {
-                                    if (fallbackKeysCache == null) {
-                                        try {
-                                            val fReq = Request.Builder().url("https://jjtvxweb.pages.dev/jstr4web.json").build()
-                                            val fResp = liveHttpClient.newCall(fReq).execute()
-                                            val fBody = fResp.body?.string() ?: ""
-                                            val listType = Types.newParameterizedType(List::class.java, FallbackChannelKey::class.java)
-                                            val fAdapter = moshi.adapter<List<FallbackChannelKey>>(listType)
-                                            fallbackKeysCache = fAdapter.fromJson(fBody)
-                                        } catch (_: Exception) {}
-                                    }
-
-                                    val match = fallbackKeysCache?.find { it.id == channel.id }
-                                    if (match != null) {
-                                        if (!match.keyId.isNullOrBlank() && !match.key.isNullOrBlank()) {
-                                            keysMap[match.keyId] = match.key
-                                        }
-                                        match.keys?.forEach { pair ->
-                                            if (!pair.keyId.isNullOrBlank() && !pair.key.isNullOrBlank()) {
-                                                keysMap[pair.keyId] = pair.key
-                                            }
+                                    // The two id namespaces overlap imperfectly: a bare id usually
+                                    // names the same property but the provider records it with a
+                                    // different label spelling ("Sony Entertainment Television" vs
+                                    // "SET HD", "Raj Musix Malayalam" vs "Raj Music Malayalam") and
+                                    // sometimes a different category ("JUS Hindi HD" is filed as
+                                    // Punjabi on one form and News on the other). Those are aliases
+                                    // and must still play, so a bare-id hit is rejected only when it
+                                    // is neither name-related nor in the same category - i.e. when it
+                                    // genuinely points at an unrelated channel.
+                                    if (detailId != source.id) {
+                                        val requested = normalizeChannelName(source.name)
+                                        val returned = normalizeChannelName(details.name.orEmpty())
+                                        val nameRelated = requested.isEmpty() || returned.isEmpty() ||
+                                            requested == returned || requested.contains(returned) || returned.contains(requested)
+                                        val sameCategory = !source.category.isNullOrBlank() &&
+                                            source.category.equals(details.category, ignoreCase = true)
+                                        if (!nameRelated && !sameCategory) {
+                                            throw Exception("Channel id $detailId resolves to a different channel")
                                         }
                                     }
-                                }
 
-                                primaryApiSucceeded = true
-                                break
-                            } catch (e: Exception) {
-                                primaryApiError = e
-                                if (apiAttempt == 1) {
-                                    kotlinx.coroutines.delay(1200)
+                                    val sourceUrl = details.sources?.firstOrNull()
+                                    if (sourceUrl.isNullOrBlank()) throw Exception("No stream source available")
+                                    url = sourceUrl
+                                    drm = details.drm
+                                    sourceHeaders = details.headers.orEmpty()
+
+                                    // 1. Primary API clearKeys map (format: {"keyId": "key"})
+                                    details.drm?.clearKeys?.forEach { (kid, k) ->
+                                        if (kid.isNotBlank() && k.isNotBlank()) {
+                                            keysMap[kid] = k
+                                        }
+                                    }
+
+                                    // 2. Primary API keyId & key fields
+                                    if (keysMap.isEmpty()) {
+                                        val kId = details.drm?.keyId
+                                        val k = details.drm?.key
+                                        if (!kId.isNullOrBlank() && !k.isNullOrBlank()) {
+                                            keysMap[kId] = k
+                                        }
+                                    }
+
+                                    primaryApiSucceeded = true
+                                    break
+                                } catch (e: Exception) {
+                                    if (e is ChannelAccessDenied || e is kotlinx.coroutines.CancellationException) throw e
+                                    primaryApiError = e
                                 }
                             }
+                            if (primaryApiSucceeded) break
+                            if (apiAttempt == 1) {
+                                kotlinx.coroutines.delay(1200)
+                            }
+                        }
+                    }
+
+                    // 1.5 PRIORITY: public playlist ClearKey keys and signed session cookie.
+                    // This playlist is the authoritative credential source for the encrypted Jio
+                    // properties: it publishes the ClearKey pairs, the per-channel `__hdnea__`
+                    // token and the required player identity. It is consulted unconditionally -
+                    // not only when the details endpoint already produced a URL - because the
+                    // details endpoint returns no source at all for a large part of the catalogue
+                    // while the playlist entry is complete and directly playable.
+                    if (tryPrimary) {
+                        try {
+                            val (pById, pByName) = fetchPlaylistChannels(forceRefresh = forceRefreshCatalogs)
+                            val normName = normalizeChannelName(source.name)
+                            // Catalogue ids are prefixed ("jo-1142") while playlist tvg-ids are
+                            // bare ("1142"), so every id form is tried before falling back to the
+                            // normalised channel name.
+                            val idCandidates = channelIdCandidates(source.id)
+                            val playlistById = idCandidates.firstNotNullOfOrNull { pById[it] }
+                            val matchedPlaylist = playlistById ?: pByName[normName]
+                            if (matchedPlaylist != null) {
+                                // A name match is only a guess: popular and generic names (news
+                                // channels, local broadcasters) repeat across the playlist. It is
+                                // still worth using when the details endpoint had nothing, but it
+                                // must not silently replace a URL the channel details endpoint
+                                // published for THIS id; that URL is kept as the retry candidate.
+                                val matchedById = playlistById != null
+                                matchedPlaylist.keysMap.forEach { (kid, key) ->
+                                    if (kid.isNotBlank() && key.isNotBlank()) keysMap[kid] = key
+                                }
+                                val playlistToken = matchedPlaylist.cookie
+                                    ?.substringAfter("__hdnea__=")?.trim()
+                                    ?.substringBefore('&')?.takeIf { it.isNotBlank() }
+                                val playlistUrl = matchedPlaylist.url.trim()
+                                // WDVLive / bpk-tv entries are the encrypted ones and their path is
+                                // exactly what the CDN signed the token for, so prefer that URL over
+                                // a details URL that may belong to a different CDN edge. A name-only
+                                // match is not proof of identity, so it takes precedence only when
+                                // the details endpoint published nothing for this id.
+                                val preferPlaylistUrl = url == null ||
+                                    (matchedById && playlistUrl.contains("bpk-tv"))
+                                if (playlistUrl.isNotBlank() && preferPlaylistUrl) {
+                                    // The playlist URL becomes the preferred one; keep whatever the
+                                    // details endpoint had as the retry candidate.
+                                    if (url != null && url != playlistUrl) alternateUrl = url
+                                    url = playlistUrl
+                                    primaryApiSucceeded = true
+                                } else if (playlistUrl.isNotBlank() && url != null &&
+                                    playlistUrl != url
+                                ) {
+                                    // The details URL stays primary because the playlist entry was
+                                    // only a name match; it is still a valid second candidate.
+                                    if (alternateUrl == null) alternateUrl = playlistUrl
+                                }
+                                if (playlistToken != null) sessionToken = playlistToken
+                                if (matchedPlaylist.userAgent != null) {
+                                    val merged = sourceHeaders.toMutableMap()
+                                    merged["User-Agent"] = matchedPlaylist.userAgent
+                                    sourceHeaders = merged
+                                }
+                            }
+                        } catch (e: Exception) {
+                            // Key material is best-effort here: an unreachable playlist must
+                            // not abort a channel that otherwise resolved fine.
+                            if (primaryApiError == null) primaryApiError = e
                         }
                     }
 
@@ -1771,8 +1976,8 @@ fun UnifiedLiveTvPlayerDialog(
                     if (!primaryApiSucceeded || url == null) {
                         try {
                             val (_, mById, mByName) = fetchManishWorkerChannels(forceRefresh = forceRefreshCatalogs)
-                            val normName = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                            val matchedManish = mById[channel.id] ?: mByName[normName]
+                            val normName = source.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                            val matchedManish = mById[source.id] ?: mByName[normName]
 
                             if (matchedManish != null && !matchedManish.url.isNullOrBlank()) {
                                 var mUrl = matchedManish.url.trim()
@@ -1790,28 +1995,16 @@ fun UnifiedLiveTvPlayerDialog(
                                     keysMap[mKeyId] = mKey
                                 }
 
-                                var token = if (mUrl.contains("__hdnea__")) {
+                                val token = if (mUrl.contains("__hdnea__")) {
                                     mUrl.substringAfter("__hdnea__=").substringBefore("&")
                                 } else if (!matchedManish.cookie.isNullOrBlank() && matchedManish.cookie.contains("__hdnea__=") && !matchedManish.cookie.contains("error code")) {
                                     matchedManish.cookie.substringAfter("__hdnea__=").substringBefore(";").trim()
                                 } else ""
 
-                                if (token.isBlank() && (mUrl.contains("jio.com") || mUrl.contains("bpk-tv"))) {
-                                    val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
-                                    val zNorm = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                                    val ownToken = zioById[channel.id]?.token?.takeIf { it.isNotBlank() }
-                                        ?: zioByName[zNorm]?.token?.takeIf { it.isNotBlank() }
-                                    if (!ownToken.isNullOrBlank()) {
-                                        token = ownToken
-                                    }
-                                }
-
-                                if (token.isNotBlank() && !mUrl.contains("__hdnea__")) {
-                                    val sep = if (mUrl.contains("?")) "&" else "?"
-                                    mUrl = "$mUrl${sep}__hdnea__=${android.net.Uri.encode(token)}"
-                                }
+                                if (token.isNotBlank()) sessionToken = token
 
                                 url = mUrl
+                                sourceHeaders = matchedManish.headers.orEmpty()
                                 primaryApiSucceeded = true
                             }
                         } catch (e: Exception) {
@@ -1824,17 +2017,15 @@ fun UnifiedLiveTvPlayerDialog(
                     // 3rd PRIORITY (Final Fallback): zio.m3u
                     if (!primaryApiSucceeded || url == null) {
                         val (zioById, zioByName) = fetchZioChannels(forceRefresh = forceRefreshCatalogs)
-                        val normName = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        val matchedZio = zioById[channel.id] ?: zioByName[normName]
+                        val normName = source.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                        val matchedZio = zioById[source.id] ?: zioByName[normName]
 
                         if (matchedZio != null && matchedZio.url.isNotBlank()) {
-                            var zioUrl = matchedZio.url
+                            val zioUrl = matchedZio.url
                             val token = matchedZio.token ?: ""
-                            if (token.isNotBlank() && !zioUrl.contains("__hdnea__")) {
-                                val sep = if (zioUrl.contains("?")) "&" else "?"
-                                zioUrl = "$zioUrl${sep}__hdnea__=${android.net.Uri.encode(token)}"
-                            }
+                            if (token.isNotBlank()) sessionToken = token
                             url = zioUrl
+                            sourceHeaders = emptyMap()
                             keysMap.clear()
                             keysMap.putAll(matchedZio.keysMap)
                         } else {
@@ -1842,17 +2033,34 @@ fun UnifiedLiveTvPlayerDialog(
                         }
                     }
 
-                    Pair(url, keysMap)
+                    // The details endpoint and the playlist can disagree about the CDN path for
+                    // the same channel, and a name-based playlist match may not be this channel at
+                    // all. A dead manifest URL is terminal in the player (HTTP 404 means "channel
+                    // gone", so no retry ever happens), so when two sources published different
+                    // URLs for one channel the one the edge actually serves is chosen here.
+                    val chosenUrl = if (url == null) null
+                        else if (alternateUrl != null && alternateUrl != url) {
+                            // Probe with the same player identity the player will use, since the
+                            // CDN only serves the signed edges to the PlayTV client.
+                            val probeUserAgent = sourceHeaders.entries
+                                .firstOrNull { it.key.equals("User-Agent", true) }?.value
+                                ?.trim()?.takeIf { it.isNotBlank() }
+                                ?: "PlayTV/7.1.5 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7"
+                            choosePlayableUrl(url!!, listOf(alternateUrl), sessionToken, probeUserAgent)
+                        } else url
+                    ResolvedLiveSource(chosenUrl!!, keysMap, drm, sourceHeaders, sessionToken)
                 } else {
-                    Pair(channel.streamUrl, emptyMap())
+                    ResolvedLiveSource(source.streamUrl, headers = source.headers)
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             lastException = e
         }
 
         if (resolvedData == null) {
-            if (attemptCount < maxAttempts) {
+            if (lastException !is ChannelAccessDenied && attemptCount < maxAttempts) {
                 attemptCount++
                 kotlinx.coroutines.delay(if (attemptCount >= 3) 3200L else 1800L)
                 streamResolutionKey = System.currentTimeMillis()
@@ -1864,7 +2072,7 @@ fun UnifiedLiveTvPlayerDialog(
             }
         }
 
-        val (resolvedUrl, resolvedKeysMap) = resolvedData
+        val (resolvedUrl, resolvedKeysMap, protection, sourceHeaders, resolvedSessionToken) = resolvedData
         if (resolvedUrl.isBlank()) {
             if (attemptCount < maxAttempts) {
                 attemptCount++
@@ -1878,89 +2086,85 @@ fun UnifiedLiveTvPlayerDialog(
         }
 
         try {
-            // Live tokens are short-lived. Retries must not reuse a cached manifest or the player
-            // will replay an expired playlist forever, so cache busting is applied per attempt.
-            val cacheBust = "cvts=${System.currentTimeMillis()}"
 
-            // Clean HTTP DataSource with standard User-Agent (matching mpv/browser, 25s timeout)
+            // Clean HTTP DataSource with standard User-Agent.
+            // The Jio CDN edges only hand out the encrypted (WDV / bpk-tv) DASH manifests and
+            // their media segments to the PlayTV player identity; a generic Android Chrome UA
+            // gets refused once the manifest is encrypted. Plain unencrypted channels keep the
+            // mobile Chrome UA they have always worked with.
+            val isJioCdn = resolvedUrl.contains("jio.com") || resolvedUrl.contains("bpk-tv")
+            val isEncryptedJio = isJioCdn && (resolvedKeysMap.isNotEmpty() || resolvedUrl.contains("bpk-tv", ignoreCase = true))
+            // A per-channel UA from the catalogue/playlist always wins over the default.
+            val declaredUserAgent = sourceHeaders.entries
+                .firstOrNull { it.key.equals("User-Agent", true) }?.value?.trim()?.takeIf { it.isNotBlank() }
+            val mobileUserAgent = declaredUserAgent ?: if (isEncryptedJio) {
+                "PlayTV/7.1.5 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7"
+            } else {
+                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            }
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                .setUserAgent(mobileUserAgent)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(20000)
-                .setReadTimeoutMs(20000)
+                .setConnectTimeoutMs(25000)
+                .setReadTimeoutMs(25000)
 
-            var effectiveUrl = resolvedUrl
-            // Some CDNs mint the token under "hdnea" and others under "__hdnea__"; the value is the
-            // same Akamai token, so both names are read and the correct cookie is emitted below.
-            val token = when {
-                resolvedUrl.contains("__hdnea__=") ->
-                    resolvedUrl.substringAfter("__hdnea__=").substringBefore("&").substringBefore(";").trim()
-                resolvedUrl.contains("hdnea=") ->
-                    resolvedUrl.substringAfter("hdnea=").substringBefore("&").substringBefore(";").trim()
-                else -> null
+            val effectiveUrl = resolvedUrl
+            // The Jio CDN signs each manifest/segment request with an `__hdnea__` token. It is
+            // only honoured in the Cookie request header - presenting it as a query parameter is
+            // rejected with HTTP 403 - and it must be attached to EVERY child request (manifest,
+            // DASH media segments, HLS parts), not just the first one. The token therefore comes
+            // from the resolver when known, with a signed query field as the secondary source.
+            val manifest = android.net.Uri.parse(resolvedUrl)
+            val sessionField = manifest.encodedQuery?.split('&')?.firstOrNull {
+                it.substringBefore('=') in setOf("__hdnea__", "hdnea") && it.substringAfter('=', "").isNotEmpty()
             }
-
-            val isSonyStream = resolvedUrl.contains("slivcdn.com") || channel.category.equals("Sony", ignoreCase = true)
+            val querySessionToken = sessionField?.substringBefore('=')?.let { manifest.getQueryParameter(it) }
+            // Decoded once for the Cookie header, where URI escapes would change the value the
+            // server compares against its HMAC.
+            val sessionCookieValue = (resolvedSessionToken ?: querySessionToken)
+                ?.trim()
+                ?.takeIf { value -> value.isNotEmpty() && value.all { it.code in 33..126 && it != ';' } }
+            val isSonyStream = manifest.host?.endsWith(".slivcdn.com") == true || source.category.equals("Sony", true)
+            val headers = mutableMapOf("Accept" to "*/*")
             if (isSonyStream) {
-                val defaultHeaders = mutableMapOf(
-                    "Referer" to "https://www.sonyliv.com/",
-                    "Origin" to "https://www.sonyliv.com",
-                    "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
-                    "Accept" to "*/*"
-                )
-                if (!token.isNullOrBlank()) {
-                    defaultHeaders["Cookie"] = "hdnea=$token; __hdnea__=$token"
-                }
-                // Some Sony CDN edges reject a request that only carries the Akamai token as a
-                // cookie for the sub-playlist fetches, so the token is also appended to the URL of
-                // the manifest and every same-CDN child request by the resolver below.
-                httpDataSourceFactory.setDefaultRequestProperties(defaultHeaders)
-            } else if (!token.isNullOrBlank()) {
-                httpDataSourceFactory.setDefaultRequestProperties(
-                    mapOf(
-                        "Cookie" to "__hdnea__=$token; hdnea=$token",
-                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-                        "Accept" to "*/*"
-                    )
-                )
+                headers["Referer"] = "https://www.sonyliv.com/"
+                headers["Origin"] = "https://www.sonyliv.com"
+            } else if (manifest.host?.contains("fancode", ignoreCase = true) == true) {
+                headers["Referer"] = "https://www.fancode.com/"
+                headers["Origin"] = "https://www.fancode.com"
             }
-
-            // Wrap in ResolvingDataSource so relative DASH/HLS segments also get ?__hdnea__=... appended.
-            // The token is only attached to hosts that belong to the same CDN as the manifest so it
-            // never leaks to an unrelated third-party origin referenced by a playlist.
-            val manifestHost = try {
-                android.net.Uri.parse(resolvedUrl).host?.lowercase()
-            } catch (_: Exception) {
-                null
+            httpDataSourceFactory.setDefaultRequestProperties(headers)
+            val declaredHeaders = sourceHeaders.filter { (name, value) ->
+                name.lowercase(java.util.Locale.ROOT) in setOf("accept", "accept-language", "referer", "origin", "user-agent") &&
+                    value.isNotBlank() && value.all { it.code in 32..126 }
             }
-            val encodedToken = token?.let { android.net.Uri.encode(it) }
             val dataSourceFactory: androidx.media3.datasource.DataSource.Factory =
-                if (!encodedToken.isNullOrBlank() && manifestHost != null) {
-                    ResolvingDataSource.Factory(
-                        httpDataSourceFactory,
-                        object : ResolvingDataSource.Resolver {
-                            override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-                                val uri = dataSpec.uri
-                                val uriStr = uri.toString()
-                                if (uriStr.contains("__hdnea__")) return dataSpec
-                                val host = uri.host?.lowercase() ?: return dataSpec
-                                val sameCdn = host == manifestHost ||
-                                    host.endsWith(".$manifestHost") ||
-                                    manifestHost.endsWith(".$host")
-                                if (!sameCdn) return dataSpec
-                                val sep = if (uriStr.contains("?")) "&" else "?"
-                                val newUri = android.net.Uri.parse("$uriStr${sep}__hdnea__=$encodedToken")
-                                return dataSpec.buildUpon().setUri(newUri).build()
+                if (declaredHeaders.isNotEmpty() || sessionCookieValue != null) {
+                    ResolvingDataSource.Factory(httpDataSourceFactory) { spec ->
+                        val uri = spec.uri
+                        if (uri.scheme != manifest.scheme || !uri.encodedAuthority.equals(manifest.encodedAuthority, true)) {
+                            spec
+                        } else {
+                            val builder = spec.buildUpon()
+                            val requestHeaders = (spec.httpRequestHeaders + declaredHeaders).toMutableMap()
+                            // The token is attached as a Cookie header on every request to the
+                            // signed edge. It is deliberately NOT added as a query parameter:
+                            // the CDN rejects query-string tokens with HTTP 403 regardless of
+                            // validity, so appending one only corrupts an otherwise good URL.
+                            if (sessionCookieValue != null) {
+                                requestHeaders["Cookie"] = "__hdnea__=$sessionCookieValue"
                             }
+                            builder.setHttpRequestHeaders(requestHeaders).build()
                         }
-                    )
-                } else {
-                    httpDataSourceFactory
-                }
+                    }
+                } else httpDataSourceFactory
+
 
             // Retries get a higher error budget; a live stream may drop individual segments
-            // without the channel actually being unavailable.
-            val loadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(maxAttempts + 6)
+            // without the channel actually being unavailable. The encrypted Jio properties
+            // rotate segment edges aggressively, so they need a wider budget than the rest.
+            val loadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(if (isJioCdn) 8 else 3)
 
             // Only force a container type when the URL actually says which one it is. Forcing HLS
             // on an extensionless or progressive URL makes Media3 skip content sniffing and the
@@ -1974,14 +2178,17 @@ fun UnifiedLiveTvPlayerDialog(
                 .setMaxOffsetMs(12000L)
                 .build()
 
-            // Append the cache buster only to the top-level manifest request; segments inherit the
-            // resolver above and must not each carry a unique timestamp.
-            val sep = if (effectiveUrl.contains("?")) "&" else "?"
-            effectiveUrl = "$effectiveUrl$sep$cacheBust"
+            android.util.Log.w("CineVaultLive", "Preparing ${if (isDash) "DASH" else if (isHls) "HLS" else "auto"} attempt=$attemptCount")
 
             val mediaItemBuilder = MediaItem.Builder()
                 .setUri(effectiveUrl)
                 .setLiveConfiguration(liveConfiguration)
+            val widevine = protection?.type.equals("widevine", true) || protection?.type.equals("com.widevine.alpha", true)
+            if (widevine) {
+                val config = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID).setMultiSession(true)
+                protection?.licenseUrl?.takeIf { android.net.Uri.parse(it).scheme == "https" }?.let { config.setLicenseUri(it) }
+                mediaItemBuilder.setDrmConfiguration(config.build())
+            }
             if (isDash) mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
             else if (isHls) mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
             val mediaItem = mediaItemBuilder.build()
@@ -1989,7 +2196,7 @@ fun UnifiedLiveTvPlayerDialog(
             val mediaSource = if (isDash) {
                 val dashFactory = DashMediaSource.Factory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                if (resolvedKeysMap.isNotEmpty()) {
+                if (!widevine && resolvedKeysMap.isNotEmpty()) {
                     val clearKeyBytes = ClearKeyHelper.createClearKeyJson(resolvedKeysMap)
                     val drmCallback = LocalMediaDrmCallback(clearKeyBytes)
                     val drmSessionManager = DefaultDrmSessionManager.Builder()
@@ -2007,7 +2214,7 @@ fun UnifiedLiveTvPlayerDialog(
                     // tracks are built instead of preparing from a partially parsed chunkless list.
                     .setAllowChunklessPreparation(false)
                 // A few HLS channels are ClearKey encrypted too; reuse the same key map.
-                if (resolvedKeysMap.isNotEmpty()) {
+                if (!widevine && resolvedKeysMap.isNotEmpty()) {
                     val clearKeyBytes = ClearKeyHelper.createClearKeyJson(resolvedKeysMap)
                     val drmCallback = LocalMediaDrmCallback(clearKeyBytes)
                     val drmSessionManager = DefaultDrmSessionManager.Builder()
@@ -2023,7 +2230,7 @@ fun UnifiedLiveTvPlayerDialog(
                 // forcing HLS, otherwise those channels fail on every single retry.
                 val defaultFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                if (resolvedKeysMap.isNotEmpty()) {
+                if (!widevine && resolvedKeysMap.isNotEmpty()) {
                     val clearKeyBytes = ClearKeyHelper.createClearKeyJson(resolvedKeysMap)
                     val drmCallback = LocalMediaDrmCallback(clearKeyBytes)
                     val drmSessionManager = DefaultDrmSessionManager.Builder()
@@ -2066,7 +2273,9 @@ fun UnifiedLiveTvPlayerDialog(
                     PlayerView(ctx).apply {
                         player = exoPlayer
                         useController = false
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        // Buffering must be visible: a channel that loads a manifest and then
+                        // waits on its first segment otherwise looks like a silent failure.
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                         this.keepScreenOn = true
                         this.resizeMode = display.resize
                         layoutParams = android.widget.FrameLayout.LayoutParams(
@@ -2635,7 +2844,7 @@ fun UnifiedLiveTvPlayerDialog(
                             CircularProgressIndicator(color = CinematicRed, modifier = Modifier.size(36.dp))
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = if (attemptCount > 1) "Connecting to Live Stream (Attempt $attemptCount/3)..." else "Connecting to Live Stream...",
+                                text = if (attemptCount > 1) "Connecting to Live Stream (Attempt $attemptCount/$maxAttempts)..." else "Connecting to Live Stream...",
                                 color = Color.White,
                                 fontSize = 14.sp
                             )

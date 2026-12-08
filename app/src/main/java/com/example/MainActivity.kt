@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.example.data.network.LocalMovieBoxServer
+import com.example.ui.components.CineVaultStartupIntro
 import com.example.ui.screens.MovieBoxApp
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.MovieViewModel
@@ -69,7 +70,16 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {
-                MovieBoxApp(viewModel = viewModel)
+                // Startup intro overlays the app root, which is composed immediately
+                // behind it. The app is genuinely initialising during the animation,
+                // and the overlay leaves as soon as the first dashboard load settles
+                // (or at the intro/animation limit), so there is no second splash
+                // and no extra black-screen wait.
+                CineVaultStartupIntro(
+                    appReady = !viewModel.isStartupPending,
+                ) {
+                    MovieBoxApp(viewModel = viewModel)
+                }
             }
         }
     }

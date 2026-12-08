@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -107,6 +108,52 @@ object PosterDownloadTracker {
 
     fun markFailed(showPrefix: String) {
         downloadingOrDownloadedShows.remove(showPrefix)
+    }
+}
+
+/**
+ * Turns a Media3 failure into something a user can act on. The HTTP status is read
+ * from the cause chain because ERROR_CODE_IO_BAD_HTTP_STATUS alone cannot tell an
+ * expired token (403) from a removed title (404).
+ */
+private fun describePlayerError(error: androidx.media3.common.PlaybackException): String {
+    var cause: Throwable? = error.cause
+    var httpStatus = -1
+    while (cause != null) {
+        if (cause is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+            httpStatus = cause.responseCode
+            break
+        }
+        cause = cause.cause
+    }
+    if (httpStatus != -1) {
+        return when (httpStatus) {
+            401, 403 -> "The source rejected this session (HTTP $httpStatus). The link may have expired — retry to refresh it."
+            404, 410 -> "This video is no longer available from the source (HTTP $httpStatus)."
+            416 -> "The source could not serve the requested part of this video (HTTP 416)."
+            in 500..599 -> "The source server is temporarily unavailable (HTTP $httpStatus). Try again shortly."
+            else -> "The source refused the request (HTTP $httpStatus)."
+        }
+    }
+    return when (error.errorCode) {
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+            "The network connection failed. Check the connection and retry."
+        androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+            "The video file could not be read. It may have been moved or deleted."
+        androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ->
+            "This device could not start a decoder for this video. Try another quality or switch the decoder to Software in playback settings."
+        androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ->
+            "The audio track could not be started on this device. Try another audio track."
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+            "The stream uses a format this device cannot parse. Try another quality or stream."
+        androidx.media3.common.PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
+        androidx.media3.common.PlaybackException.ERROR_CODE_DRM_UNSPECIFIED ->
+            "The protected stream could not be decrypted."
+        else -> error.localizedMessage ?: "Playback failed (${error.errorCodeName})."
     }
 }
 
@@ -404,153 +451,18 @@ object VideoCacheManager {
     }
 }
 
-@Composable
-fun SplashScreen(
-    isReady: Boolean,
-    onFinish: () -> Unit
-) {
-    var startAnimation by remember { mutableStateOf(false) }
-    val alphaAnim by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 600),
-        label = "splash_fade_in"
-    )
-    val scaleAnim by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (startAnimation) 1f else 0.85f,
-        animationSpec = androidx.compose.animation.core.tween(
-            durationMillis = 700,
-            easing = androidx.compose.animation.core.FastOutSlowInEasing
-        ),
-        label = "splash_scale"
-    )
-
-    LaunchedEffect(Unit) {
-        startAnimation = true
-    }
-
-    LaunchedEffect(isReady) {
-        val startTime = System.currentTimeMillis()
-        val minDisplayTimeMs = 7000L // Guaranteed minimum 7-8s display
-        val maxWaitTimeMs = 8500L    // Maximum safety timeout (8.5 seconds)
-
-        while (isActive) {
-            val elapsed = System.currentTimeMillis() - startTime
-            if (isReady && elapsed >= minDisplayTimeMs) {
-                onFinish()
-                break
-            }
-            if (elapsed >= maxWaitTimeMs) {
-                onFinish()
-                break
-            }
-            delay(50L)
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        ObsidianCard,
-                        ObsidianDark,
-                        Color(0xFF07080D)
-                    )
-                )
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .alpha(alphaAnim)
-                .scale(scaleAnim)
-        ) {
-            // Standalone App Logo sitting cleanly on dark background
-            androidx.compose.foundation.Image(
-                painter = painterResource(id = R.drawable.ic_popup_logo),
-                contentDescription = "CineVault Logo",
-                modifier = Modifier.size(110.dp)
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Cinematic App Title
-            Text(
-                text = buildAnnotatedString {
-                    append("CINE")
-                    withStyle(SpanStyle(color = Color(0xFFFF2A6D))) {
-                        append("VAULT")
-                    }
-                },
-                fontSize = 24.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 3.sp,
-                color = TextPrimary
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "BY SNSR",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 3.sp,
-                color = Color(0xFFFF2A6D)
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "Stream Endless Cinema",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Normal,
-                letterSpacing = 1.5.sp,
-                color = TextSecondary
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // Brand mark physically settles into a Play mark while startup resolves.
-            CineVaultMorphLoader(size = 62.dp)
-        }
-    }
-}
-
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MovieBoxApp(viewModel: MovieViewModel) {
-    val trending by viewModel.trendingMovies.collectAsState()
-    val categoryMovies by viewModel.categoryMovies.collectAsState()
-    val isContentReady = remember(trending, categoryMovies, viewModel.isDashboardLoading) {
-        (trending.isNotEmpty() || categoryMovies.isNotEmpty()) && !viewModel.isDashboardLoading
-    }
-
-    var showSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
-
+    // The startup intro (CineVaultStartupIntro, hosted in MainActivity) is now the
+    // single launch surface. The old in-app SplashScreen gate is intentionally not
+    // used: it held the UI for a fixed minimum and would have been a second splash
+    // stacked behind the intro.
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
-        AnimatedContent(
-            targetState = showSplash,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(400)) with
-                fadeOut(animationSpec = tween(400))
-            },
-            label = "splash_to_main_transition"
-        ) { isSplashVisible ->
-            if (isSplashVisible) {
-                SplashScreen(
-                    isReady = isContentReady,
-                    onFinish = { showSplash = false }
-                )
-            } else {
-                MainContent(viewModel)
-            }
-        }
+        MainContent(viewModel)
     }
 }
 
@@ -2843,6 +2755,10 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val isFullscreen = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val playerHeight = minOf(screenWidth * (9f / 16f), screenHeight * 0.32f)
     var isControllerVisible by remember { mutableStateOf(true) }
+    // Manual fullscreen is its own state: it forces sensor-landscape (so the phone can
+    // still flip between the two landscape directions) and survives physical rotation
+    // back to portrait. Turning it off returns orientation control to the device.
+    var manualFullscreen by rememberSaveable { mutableStateOf(false) }
     var lock by rememberSaveable { mutableStateOf(PlayerLock.UNLOCKED) }
     val seekLocked = lock != PlayerLock.UNLOCKED
     val fullScreenLocked = lock == PlayerLock.FULL
@@ -2855,6 +2771,13 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val display = rememberDisplayPreferences()
     var subtitleDelayMs by rememberSaveable(entry.id) { mutableIntStateOf(0) }
     var gestureHud by remember { mutableStateOf<PlayerGestureHud?>(null) }
+    // Image-like zoom: 1.0 = Fit, FILL_ZOOM = cropped Fill, up to MAX_ZOOM. Panning is
+    // clamped to the magnified content so no empty background can appear.
+    var videoZoom by rememberSaveable { mutableStateOf(1f) }
+    var videoPanX by rememberSaveable { mutableStateOf(0f) }
+    var videoPanY by rememberSaveable { mutableStateOf(0f) }
+    var zoomIndicator by remember { mutableStateOf(false) }
+    var playerBoxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
     // Universal player state (shared by every provider and by downloaded media).
 
@@ -2895,6 +2818,29 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     var doubleTapActionSide by remember { mutableStateOf<String?>(null) } // "left", "center", "right"
     var gestureAnimTrigger by remember { mutableStateOf(0L) }
 
+    LaunchedEffect(manualFullscreen) {
+        val activity = context as? android.app.Activity ?: return@LaunchedEffect
+        activity.requestedOrientation = if (manualFullscreen) {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        applyImmersiveMode(activity, true)
+    }
+
+    // While the player is open the system bars stay hidden in both orientations, with
+    // swipe-to-reveal still available. They are restored when the player is disposed.
+    DisposableEffect(context) {
+        val activity = context as? android.app.Activity
+        if (activity != null) applyImmersiveMode(activity, true)
+        onDispose {
+            if (activity != null) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                applyImmersiveMode(activity, false)
+            }
+        }
+    }
+
     BackHandler {
         if (seekLocked) {
             lock = PlayerLock.UNLOCKED
@@ -2902,12 +2848,11 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             lockIconVisible = false
         } else if (activeSheet != null) {
             activeSheet = null
+        } else if (manualFullscreen) {
+            manualFullscreen = false
         } else if (isFullscreen) {
-            val activity = context as? android.app.Activity
-            if (activity != null) {
-                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                activity.window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
-            }
+            (context as? android.app.Activity)?.requestedOrientation =
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         } else {
             if (viewModel.activeW2GRoom != null) {
                 viewModel.leaveActiveW2GRoom()
@@ -2917,7 +2862,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             val activity = context as? android.app.Activity
             if (activity != null) {
                 activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                activity.window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+                applyImmersiveMode(activity, false)
             }
         }
     }
@@ -2994,40 +2939,57 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         surroundProcessor.mode = com.example.util.SurroundMode.fromKey(display.surroundMode)
     }
 
+    // Custom surround processing is the first thing to drop when a device cannot start
+    // its audio path. Rebuilding with the stock Media3 sink keeps video playing on
+    // handsets whose AudioTrack rejects the DSP chain.
+    var audioSafeMode by remember { mutableStateOf(false) }
+
     // Initialize Media3 ExoPlayer
-    val exoPlayer = remember(display.decoder) {
+    val exoPlayer = remember(display.decoder, audioSafeMode) {
         val audioAttributes = androidx.media3.common.AudioAttributes.Builder()
             .setUsage(androidx.media3.common.C.USAGE_MEDIA)
             .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
             
-        val renderersFactory = renderers(context, display.decoder, surroundProcessor)
-        // Dynamic Hardware-Based Buffering (Vega-Style)
+        val renderersFactory = renderers(context, display.decoder, if (audioSafeMode) null else surroundProcessor)
+        // Device-aware buffering. A low-RAM / 32-bit handset cannot hold a 120 s forward
+        // buffer plus a 30 s back buffer without starving the decoder, which is one of the
+        // ways a movie ends on a black screen on older phones. Capable devices keep the
+        // large buffer so seeking stays instant; constrained ones get a short, bounded one.
         val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val memoryInfo = android.app.ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memoryInfo)
-        
+
+        val lowRamDevice = activityManager.isLowRamDevice
         val totalRamBytes = memoryInfo.totalMem
         val heapLimitBytes = activityManager.memoryClass * 1024L * 1024L
-        
+
         val safeBufferBytes = minOf(
             (heapLimitBytes * 0.35).toLong(),
             (totalRamBytes / 32)
-        ).toInt()
-        val targetBufferBytes = safeBufferBytes.coerceAtLeast(32 * 1024 * 1024) // Fallback to 32MB min
-        
+        )
+        val targetBufferBytes = if (lowRamDevice) {
+            // Never exceed the calculated ceiling; a fixed 32 MB floor is exactly what
+            // made the "RAM-based" calculation ineffective on 1–2 GB devices.
+            safeBufferBytes.toInt().coerceIn(8 * 1024 * 1024, 48 * 1024 * 1024)
+        } else {
+            safeBufferBytes.toInt().coerceAtLeast(32 * 1024 * 1024)
+        }
+
         val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(true, androidx.media3.common.C.DEFAULT_BUFFER_SEGMENT_SIZE)
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
-                25000,   // minBufferMs (25 seconds minimum buffer before idle)
-                120000,  // maxBufferMs (2 minutes max buffer limit)
-                500,     // bufferForPlaybackMs (Only 0.5s needed to start instantly, matching MovieBox np.d.java!)
+                if (lowRamDevice) 8000 else 25000,    // minBufferMs
+                if (lowRamDevice) 40000 else 120000,  // maxBufferMs
+                500,     // bufferForPlaybackMs (Only 0.5s needed to start instantly)
                 1500     // bufferForPlaybackAfterRebufferMs (Only 1.5 seconds needed to recover)
             )
-            .setTargetBufferBytes(targetBufferBytes) // Dynamically calculated safe limit
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(30000, true) // Keep 30 seconds of previous video in RAM
+            .setTargetBufferBytes(targetBufferBytes)
+            // Time-priority lets the player exceed the byte ceiling; on a constrained
+            // heap the size limit must win so the allocator cannot exhaust the process.
+            .setPrioritizeTimeOverSizeThresholds(!lowRamDevice)
+            .setBackBuffer(if (lowRamDevice) 10000 else 30000, true)
             .build()
 
         ExoPlayer.Builder(context)
@@ -3040,26 +3002,57 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             }
     }
 
-    // Dedicated lightweight preview player for live scrubbing thumbnail frames
-    val previewPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            playWhenReady = false
-            setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
-        }
+    // Scrubbing preview is created lazily, only while the user is actually dragging the
+    // seek bar. Previously a second ExoPlayer was built and prepared for every movie, so
+    // two media codec pipelines were open at once; on older devices that exhausts the
+    // hardware decoders and the main player never renders its first frame.
+    var previewPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var previewItem by remember { mutableStateOf<MediaItem?>(null) }
+    var previewSourceFactory by remember { mutableStateOf<androidx.media3.exoplayer.source.MediaSource.Factory?>(null) }
+    val previewSupported = remember(context) {
+        val manager = context.applicationContext
+            .getSystemService(android.app.ActivityManager::class.java)
+        (manager != null && !manager.isLowRamDevice) &&
+            !android.os.Build.SUPPORTED_ABIS.contains("armeabi")
     }
-    DisposableEffect(previewPlayer) {
+    DisposableEffect(Unit) {
         onDispose {
-            try { previewPlayer.release() } catch (_: Throwable) {}
+            try { previewPlayer?.release() } catch (_: Throwable) {}
+            previewPlayer = null
         }
     }
 
+    var reloadTick by remember(entry.id) { mutableIntStateOf(0) }
     var currentProgressMs by remember { mutableStateOf(viewModel.playbackProgressMs) }
     var durationMs by remember { mutableStateOf(viewModel.mediaDurationMs) }
     var isSeeking by remember { mutableStateOf(false) }
     var seekPositionMs by remember { mutableStateOf(0L) }
     var seekFraction by remember { mutableStateOf(0f) }
     var lastSeekFinishedTime by remember { mutableStateOf(0L) }
+
+    // Lazily create the scrubbing preview only while the seek bar is being dragged.
+    // The preview decoder is released again a few seconds after the drag ends.
+    LaunchedEffect(isSeeking, previewSupported) {
+        if (isSeeking && previewSupported) {
+            val factory = previewSourceFactory
+            val item = previewItem
+            if (previewPlayer == null && factory != null && item != null) {
+                previewPlayer = ExoPlayer.Builder(context).build().apply {
+                    volume = 0f
+                    playWhenReady = false
+                    setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+                }
+                runCatching {
+                    previewPlayer?.setMediaSource(factory.createMediaSource(item))
+                    previewPlayer?.prepare()
+                }.onFailure { android.util.Log.e("PlayerScreen", "Preview unavailable", it) }
+            }
+        } else if (!isSeeking) {
+            delay(4000)
+            try { previewPlayer?.release() } catch (_: Throwable) {}
+            previewPlayer = null
+        }
+    }
 
     fun savePosition() {
         if (!inParty && exoPlayer.currentMediaItem?.mediaId == entry.id) {
@@ -3193,7 +3186,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             .build()
     }
 
-    LaunchedEffect(exoPlayer, entry.id, streamUrl, selectedCookie) {
+    LaunchedEffect(exoPlayer, entry.id, streamUrl, selectedCookie, reloadTick) {
         if (streamUrl.isNotEmpty()) {
             val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
                 .setUserAgent(if (viewModel.isAniFam) "okhttp/4.12.0" else "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)")
@@ -3280,13 +3273,13 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 exoPlayer.play()
             }
 
-            // Prepare read-only preview player for live scrubbing
+            // Remember what a scrubbing preview would need. No player or decoder is
+            // created here; that happens only if the user opens the seek preview.
             try {
-                val previewMediaSource = mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
-                previewPlayer.setMediaSource(previewMediaSource)
-                previewPlayer.prepare()
+                previewItem = mediaItemBuilder.build()
+                previewSourceFactory = mediaSourceFactory
             } catch (e: Throwable) {
-                android.util.Log.e("PlayerScreen", "Failed to prepare preview player", e)
+                android.util.Log.e("PlayerScreen", "Failed to remember preview source", e)
             }
         }
     }
@@ -3300,15 +3293,66 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
     // Buffering listener
     var isBuffering by remember { mutableStateOf(false) }
-    DisposableEffect(exoPlayer) {
+    var firstFrameRendered by remember(entry.id) { mutableStateOf(false) }
+    var playerError by remember(entry.id) { mutableStateOf<String?>(null) }
+    var recoveryAttempts by remember(entry.id) { mutableStateOf(0) }
+    DisposableEffect(exoPlayer, entry.id) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = (state == androidx.media3.common.Player.STATE_BUFFERING)
+            }
+
+            override fun onRenderedFirstFrame() {
+                firstFrameRendered = true
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isBuffering = false
+                val message = describePlayerError(error)
+                // One bounded, error-specific retry: transient I/O and decoder
+                // initialisation errors can recover on a fresh prepare, but a
+                // deterministic failure (bad container, DRM, 404) must not loop.
+                val audioFailure = error.errorCode ==
+                    androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+                val transient = error.errorCode in listOf(
+                    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                    androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                    androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                )
+                if (audioFailure && !audioSafeMode) {
+                    // Retry once with the standard audio sink before showing an error.
+                    audioSafeMode = true
+                    playerError = null
+                    return
+                }
+                if (transient && recoveryAttempts < 1) {
+                    recoveryAttempts++
+                    playerError = null
+                    reloadTick++
+                } else {
+                    playerError = message
+                }
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
+        }
+    }
+
+    // A player that buffers forever never emits an error, so the loading state has to
+    // be bounded. This is what turned "slow" into an unexplained blank screen.
+    LaunchedEffect(isBuffering, playerError, reloadTick) {
+        if (isBuffering && playerError == null) {
+            delay(if (firstFrameRendered) 45_000 else 30_000)
+            if (isBuffering && playerError == null) {
+                playerError = if (firstFrameRendered) {
+                    "Playback stopped responding while buffering. Check your connection and try again."
+                } else {
+                    "This video did not start. The source may be slow, expired, or in a format this device cannot decode."
+                }
+            }
         }
     }
 
@@ -3615,7 +3659,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     onRelease = { view ->
                         view.player = null
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = videoZoom
+                            scaleY = videoZoom
+                            translationX = videoPanX
+                            translationY = videoPanY
+                        }
                 )
 
                 if (subtitleUrl != null && !viewModel.subtitlesOff) {
@@ -3643,6 +3694,25 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 }
                             }
                         )
+                        .playerPinchZoom(
+                            // Zoom is view-only, but it must not be usable while the player
+                            // is locked: the lock contract blocks every gesture except reveal.
+                            enabled = lock == PlayerLock.UNLOCKED && !fullScreenLocked,
+                            onTransform = { factor, pan ->
+                                val next = (videoZoom * factor).coerceIn(1f, 3f)
+                                videoZoom = when {
+                                    next < 1.06f -> 1f
+                                    kotlin.math.abs(next - 1.25f) < 0.04f -> 1.25f
+                                    else -> next
+                                }
+                                val maxX = (videoZoom - 1f) * playerBoxSize.width / 2f
+                                val maxY = (videoZoom - 1f) * playerBoxSize.height / 2f
+                                videoPanX = if (videoZoom <= 1.001f) 0f else (videoPanX + pan.x).coerceIn(-maxX, maxX)
+                                videoPanY = if (videoZoom <= 1.001f) 0f else (videoPanY + pan.y).coerceIn(-maxY, maxY)
+                                zoomIndicator = true
+                            }
+                        )
+                        .onGloballyPositioned { playerBoxSize = it.size }
                         .pointerInput(exoPlayer, lock) {
                             if (fullScreenLocked) {
                                 // Locked: the only accepted gesture is a single tap that
@@ -3653,76 +3723,62 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 detectTapGestures(onTap = { lockIconTick += 1 })
                                 return@pointerInput
                             }
-                            playbackGestures(exoPlayer,
-                                onTap = {
+                            progressiveTapGestures(
+                                player = exoPlayer,
+                                onSingleTap = {
                                     isControllerVisible = !isControllerVisible
                                 },
-                                onDoubleTap = { tapOffset: androidx.compose.ui.geometry.Offset ->
-                                    val width = size.width.toFloat()
-                                    val x = tapOffset.x
-                                    val leftBoundary = width * 0.35f
-                                    val rightBoundary = width * 0.65f
-
-                                    // If guest in W2G, mark independent playback (watching on own)
-                                    if (viewModel.isAniFam && viewModel.activeW2GRoom != null && !viewModel.isHostingW2G) {
-                                        viewModel.isGuestWatchingOnOwn = true
+                                onCenterDoubleTap = {
+                                    if (exoPlayer.isPlaying) {
+                                        exoPlayer.pause()
+                                        viewModel.isPlaying = false
+                                        if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
+                                            val posSec = (exoPlayer.currentPosition / 1000).toInt().coerceAtLeast(0)
+                                            viewModel.syncW2GPlayback("pause", posSec)
+                                        }
+                                        doubleTapActionSide = "center"
+                                        doubleTapActionText = "PAUSE"
+                                    } else {
+                                        exoPlayer.play()
+                                        viewModel.isPlaying = true
+                                        if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
+                                            val posSec = (exoPlayer.currentPosition / 1000).toInt().coerceAtLeast(0)
+                                            viewModel.syncW2GPlayback("play", posSec)
+                                        }
+                                        doubleTapActionSide = "center"
+                                        doubleTapActionText = "PLAY"
                                     }
-
-                                    if (seekLocked && (x < leftBoundary || x > rightBoundary)) {
-                                        doubleTapActionSide = if (x < leftBoundary) "left" else "right"
+                                    gestureAnimTrigger = System.currentTimeMillis()
+                                },
+                                onSeekStep = { left, accumulatedSeconds ->
+                                    // Each tap adds exactly five seconds; `accumulatedSeconds` is
+                                    // only the running total shown in the HUD, never an extra seek.
+                                    if (seekLocked) {
+                                        doubleTapActionSide = if (left) "left" else "right"
                                         doubleTapActionText = "LOCKED"
                                         gestureAnimTrigger = System.currentTimeMillis()
-                                    } else when {
-                                        x < leftBoundary -> {
-                                            // Left side: rewind 10 seconds (matches AniFam official player)
-                                            val current = exoPlayer.currentPosition
-                                            val target = (current - 10000L).coerceAtLeast(0L)
-                                            exoPlayer.seekTo(target)
-                                            if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
-                                                val posSec = (target / 1000).toInt().coerceAtLeast(0)
-                                                viewModel.syncW2GPlayback("seek", posSec)
-                                            }
-                                            doubleTapActionSide = "left"
-                                            doubleTapActionText = "-10s"
-                                            gestureAnimTrigger = System.currentTimeMillis()
+                                    } else {
+                                        if (viewModel.isAniFam && viewModel.activeW2GRoom != null && !viewModel.isHostingW2G) {
+                                            viewModel.isGuestWatchingOnOwn = true
                                         }
-                                        x > rightBoundary -> {
-                                            // Right side: forward 10 seconds
-                                            val current = exoPlayer.currentPosition
-                                            val dur = exoPlayer.duration
-                                            val target = if (dur > 0) (current + 10000L).coerceAtMost(dur) else current + 10000L
-                                            exoPlayer.seekTo(target)
-                                            if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
-                                                val posSec = (target / 1000).toInt().coerceAtLeast(0)
-                                                viewModel.syncW2GPlayback("seek", posSec)
-                                            }
-                                            doubleTapActionSide = "right"
-                                            doubleTapActionText = "+10s"
-                                            gestureAnimTrigger = System.currentTimeMillis()
+                                        val current = exoPlayer.currentPosition
+                                        val dur = exoPlayer.duration
+                                        val target = if (left) {
+                                            (current - 5_000L).coerceAtLeast(0L)
+                                        } else if (dur > 0) {
+                                            (current + 5_000L).coerceAtMost(dur)
+                                        } else {
+                                            current + 5_000L
                                         }
-                                        else -> {
-                                            // Center: toggle play / pause (stop video)
-                                            if (exoPlayer.isPlaying) {
-                                                exoPlayer.pause()
-                                                viewModel.isPlaying = false
-                                                if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
-                                                    val posSec = (exoPlayer.currentPosition / 1000).toInt().coerceAtLeast(0)
-                                                    viewModel.syncW2GPlayback("pause", posSec)
-                                                }
-                                                doubleTapActionSide = "center"
-                                                doubleTapActionText = "PAUSE"
-                                            } else {
-                                                exoPlayer.play()
-                                                viewModel.isPlaying = true
-                                                if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
-                                                    val posSec = (exoPlayer.currentPosition / 1000).toInt().coerceAtLeast(0)
-                                                    viewModel.syncW2GPlayback("play", posSec)
-                                                }
-                                                doubleTapActionSide = "center"
-                                                doubleTapActionText = "PLAY"
-                                            }
-                                            gestureAnimTrigger = System.currentTimeMillis()
+                                        exoPlayer.seekTo(target)
+                                        currentProgressMs = target
+                                        if (viewModel.isAniFam && viewModel.activeW2GRoom != null && viewModel.isHostingW2G) {
+                                            val posSec = (target / 1000).toInt().coerceAtLeast(0)
+                                            viewModel.syncW2GPlayback("seek", posSec)
                                         }
+                                        doubleTapActionSide = if (left) "left" else "right"
+                                        doubleTapActionText = (if (left) "-" else "+") + "${accumulatedSeconds}s"
+                                        gestureAnimTrigger = System.currentTimeMillis()
                                     }
                                 }
                             )
@@ -3761,14 +3817,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Icon(
-                                            Icons.Filled.Replay10,
-                                            contentDescription = "Rewind 10s",
+                                            Icons.Filled.FastRewind,
+                                            contentDescription = "Rewind",
                                             tint = Color.White,
                                             modifier = Modifier.size(46.dp)
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = doubleTapActionText ?: "-10s",
+                                            text = doubleTapActionText ?: "-5s",
                                             color = Color.White,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
@@ -3791,14 +3847,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Icon(
-                                            Icons.Filled.Forward10,
+                                            Icons.Filled.FastForward,
                                             contentDescription = "Forward 10s",
                                             tint = Color.White,
                                             modifier = Modifier.size(46.dp)
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = doubleTapActionText ?: "+10s",
+                                            text = doubleTapActionText ?: "+5s",
                                             color = Color.White,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
@@ -4132,25 +4188,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             // Fullscreen Toggle Button
                             IconButton(
                                 onClick = {
-                                    val activity = context as? android.app.Activity
-                                    if (activity != null) {
-                                        if (!isFullscreen) {
-                                            activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                                            activity.window.decorView.systemUiVisibility = (
-                                                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
-                                                or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                                or android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                            )
-                                        } else {
-                                            activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                            activity.window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
-                                        }
-                                    }
+                                    // Toggle the explicit landscape lock. Exiting does not
+                                    // force portrait: the device orientation takes over again,
+                                    // so a held phone stays landscape without a jump.
+                                    manualFullscreen = !manualFullscreen
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                    imageVector = if (manualFullscreen || isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                     contentDescription = "Toggle Fullscreen",
                                     tint = Color.White,
                                     modifier = Modifier.size(22.dp)
@@ -4195,11 +4241,96 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     modifier = Modifier.align(Alignment.Center)
                 )
 
+                // Minimal zoom read-out; tapping it returns to Fit immediately.
+                if (zoomIndicator && videoZoom > 1.01f && !isInPip) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 14.dp)
+                            .liquidGlass(radius = 16.dp, alpha = 0.42f, elevation = 4.dp)
+                            .clickable {
+                                videoZoom = 1f
+                                videoPanX = 0f
+                                videoPanY = 0f
+                                zoomIndicator = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (videoZoom == 1.25f) "Fill · tap for Fit" else "${(videoZoom * 100).toInt()}% · tap for Fit",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                LaunchedEffect(zoomIndicator) {
+                    if (zoomIndicator) {
+                        delay(1600)
+                        zoomIndicator = false
+                    }
+                }
+
                 // Buffering stays visible even after the controller auto-hides.
                 if (isBuffering && !isInPip) {
                     BufferingMorphIndicator(
                         modifier = Modifier.align(Alignment.Center)
                     )
+                }
+
+                // A fatal playback error must never leave the user on a blank screen with
+                // no explanation. The message names the actual failure and offers a retry.
+                playerError?.takeIf { !isInPip }?.let { message ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.86f))
+                            .clickable(enabled = false) {},
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 28.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = "Playback stopped",
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = message,
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 13.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Button(
+                                    onClick = {
+                                        playerError = null
+                                        recoveryAttempts = 0
+                                        firstFrameRendered = false
+                                        reloadTick++
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                                ) {
+                                    Text("Retry", color = Color.Black)
+                                }
+                                TextButton(onClick = { viewModel.playInfo = null }) {
+                                    Text("Close", color = Color.White)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Transparent click catcher overlay on player view when bottom sheet is active
@@ -7050,6 +7181,37 @@ fun W2GPartyPlayerBottomView(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Hides or restores both system bars. `systemUiVisibility` is ignored from Android 11
+ * onwards, which is why the bars stayed visible on modern phones; the WindowInsets
+ * controller is the supported path there.
+ */
+internal fun applyImmersiveMode(activity: android.app.Activity, immersive: Boolean) {
+    val window = activity.window
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, !immersive)
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (immersive) {
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    } else {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (immersive) {
+            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        } else {
+            android.view.View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 }

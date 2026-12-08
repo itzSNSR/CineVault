@@ -234,6 +234,16 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     var isSearching by mutableStateOf(false)
     var isDashboardLoading by mutableStateOf(false)
+
+    /**
+     * True until the very first dashboard load has settled: cached content painted,
+     * a successful first response, or a terminal error. The startup intro is
+     * dismissed on this signal, so it must not wait for every poster or provider.
+     * Never reset later — provider/category switches are not startup.
+     */
+    var isStartupPending by mutableStateOf(true)
+        private set
+
     var searchQuery by mutableStateOf("")
 
     /**
@@ -1874,6 +1884,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             _categoryMovies.value = cachedCat
             _trendingMovies.value = cachedTrending
             isDashboardLoading = false
+            // Cached content is immediately usable: the startup intro may leave.
+            isStartupPending = false
         } else {
             isDashboardLoading = true
         }
@@ -1940,6 +1952,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 // Only the newest in-flight load is allowed to clear the spinner,
                 // otherwise a stale completion would blank a loading fresh feed.
                 if (generation == dashboardGeneration) isDashboardLoading = false
+                // The startup intro waits for the first settle only (success or
+                // failure). Later provider/category switches must never re-arm it.
+                if (isStartupPending) isStartupPending = false
             }
         }
     }

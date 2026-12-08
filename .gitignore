@@ -17,3 +17,15 @@ local.properties
 
 # Local Android build toolchain (JDK/SDK downloads)
 .buildtools/
+
+# Local development scratch and reverse-engineering analysis
+.adb-tmp/
+.analysis/
+.tmp-shots/
+outputs/
+reference/
+*.log
+pending-signed-release-builds.txt
+CineVault-CloudBuilds/
+CINEVAULT_5_1_DEBUG_PROGRESS.md
+AGENTS.md

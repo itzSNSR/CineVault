@@ -91,6 +91,19 @@ Enable Pages in the repository settings to serve it at
 
 ---
 
+## What's new in 5.1
+
+- **New cinematic app intro** — a 2.7-second CV logo sequence with smooth transitions between Movies, Live TV and Downloads, expanding purple ambient effects and fourteen independently floating entertainment and sports icons
+- **Responsive intro design** — the logo, ambient circle and floating icons adapt to different Android screen sizes and orientations
+- **Improved app startup** — the app initialises while the intro plays, with no duplicate splash screen or colour flash
+- **Live TV fixes** — multiple previously unavailable channels now play, with improved channel loading and playback reliability
+- **Download fixes** — download pause and resume work correctly again
+- **Player improvements** — fixed pinch-to-zoom, fullscreen and screen-rotation issues, and improved playback compatibility
+- **General improvements** — performance, UI refinements and stability fixes
+- Saved data, providers and the in-app updater mechanism are unchanged
+
+---
+
 ## What's new in 4.7.1
 
 - Seek Lock hides with the playback controls and reappears when the controls are revealed
@@ -181,11 +194,11 @@ The app reads a small manifest on startup and when you tap **Settings → Check 
 
 ```json
 {
-  "versionName": "4.7",
-  "versionCode": 12,
+  "versionName": "5.1",
+  "versionCode": 17,
   "forceUpdate": false,
   "changelog": "• What changed in this build",
-  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v4.7/CineVault.apk"
+  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.1/CineVault-v5.1.apk"
 }
 ```
 
@@ -195,7 +208,7 @@ It is fetched from `version.json` on `main` (jsDelivr CDN, with raw GitHub as fa
 
 1. Bump `versionCode` (and `versionName`) in `app/build.gradle.kts`
 2. Build with `./gradlew assembleRelease`
-3. Create a GitHub Release with a `vX.Y` tag and attach the APK named `CineVault.apk`
+3. Create a GitHub Release with a `vX.Y` tag and attach the APK named `CineVault-vX.Y.apk`
 4. Update `version.json` to match — new `versionCode`, `versionName`, `changelog` and `downloadUrl`
 5. Commit and push
 
