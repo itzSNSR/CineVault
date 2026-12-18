@@ -2404,9 +2404,6 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     subtitlesOff = subtitlesOff || embeddedLanguage != null,
                     allowAutomaticEnglish = selectedResource?.name?.contains("dub", true) != true
                 )
-                if (!isAniFam && info.streamList.isEmpty()) {
-                    throw IllegalStateException("MovieBox has no playable full stream for this selection. Try another title, episode or audio track.")
-                }
                 selectedStream = selectStreamByPreference(info.streamList, defaultStreamQuality)
                 isPlaying = true
                 playInfo = info
@@ -2643,7 +2640,6 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }.getOrNull() ?: return@withContext null
 
-            if (info.streamList.isEmpty()) return@withContext null
             val qualities = info.streamList.map { it.quality }.filter { it.isNotBlank() }
                 .distinctBy { it.lowercase(java.util.Locale.ROOT) }
                 .sortedByDescending { downloadQualityRank(it) }
