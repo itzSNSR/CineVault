@@ -104,11 +104,27 @@ Desktop reference `D:\Projects\CineVault-Desktop` was read only and not modified
 
 ## 2026-12-18 — Public release v5.4 (authorized by owner)
 
-- Local commit: see `git log` / release `v5.4`; pushed to `main`.
+- Git commit: `e40b0d78f729e794217e9fce187b0cbd74d1a938` on `main`; tag `v5.4` points to the same commit.
 - GitHub Release: https://github.com/itzSNSR/CineVault/releases/tag/v5.4
+  (published, not draft, not prerelease, marked Latest).
+- Release assets (uploaded and verified): `CineVault-v5.4.apk` 8,162,669 B, `CineVault.apk` 8,162,669 B,
+  plus `.sha256` files for both. Both APKs downloaded from GitHub have SHA-256
+  `cfc8c9dbcb0aeb36e02c5f08e30d24c4104b3c1cd6275595e9a27af8285b3fa8`.
 - Direct APK (manifest convention): https://github.com/itzSNSR/CineVault/releases/download/v5.4/CineVault-v5.4.apk
+  -> HTTP 200, 8,162,669 B.
 - Website direct link: https://github.com/itzSNSR/CineVault/releases/latest/download/CineVault.apk
-  (release includes asset `CineVault.apk`; previous v5.1 only had `CineVault-v5.1.apk`, so this link was 404 before).
-- `version.json` updated to 5.4 / 19 with the owner's release notes and the v5.4 download URL; live website
-  https://itzsnsr.github.io/CineVaultDownload/ reads `version.json` and links to the latest `CineVault.apk`.
-- No signing credentials or private configuration exposed. Codespace stopped after build and transfer.
+  -> HTTP 200, 8,162,669 B, same SHA-256. The release includes `CineVault.apk`; previous v5.1 only had
+  `CineVault-v5.1.apk`, so this link was 404 before this release.
+- `version.json` updated to 5.4 / 19 with the owner's release notes and the v5.4 download URL. Raw manifest
+  `https://raw.githubusercontent.com/itzSNSR/CineVault/main/version.json` verified 5.4 / 19; jsDelivr still served
+  cached 5.1 at check time, and the app compares both endpoints and keeps the highest versionCode (19), so
+  existing 5.1 (17) installs get the v5.4 update from the raw fallback. The manifest downloadUrl returns HTTP 200.
+- Live website https://itzsnsr.github.io/CineVaultDownload/ (HTTP 200) fetches the GitHub latest release API
+  and selects the exact asset `CineVault-v5.4.apk`; static fallback HTML still links v5.1 until the separate
+  website repo is refreshed, but the page script replaces all download links with the latest v5.4 asset.
+- In-app Check for Update dialog on a v5.1 install was not captured: the test device already has 5.4, and
+  Android rejected `adb install -r -d` with `INSTALL_FAILED_VERSION_DOWNGRADE` for the non-debuggable release.
+  No uninstall or data clear was done.
+- Signing certificate verified: `58499559f1420b7ea6e34842f9b2340d49e6a90078992fdf1c43a402b0ed164e` (matches pin).
+- Codespace `verbose-disco-4j4q7rjgpp9w3j5vq` state after build/transfer: `Shutdown`.
+- No signing credentials or private configuration exposed. Release notes match the owner's text; no mention of AnyFilm.

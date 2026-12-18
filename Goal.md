@@ -38,9 +38,10 @@ Start in D:\Projects\CineVault-Classic. Read AGENTS.md, this file and the latest
 - [x] Device check of `Spider-Man: Brand New Day` main entry: web search detail-path fallback resolved,
   4 full streams, 2 captions, player showed 145:00 duration at 1080p. Provider byte range past 500 MB
   (~16 min) returned HTTP 206; mobile API still returned only the 23 s placeholder (15-minute cutoff not reproduced).
-- [x] Public release authorized by owner on 2026-12-18: committed and pushed to `main`, GitHub Release v5.4
-  published with `CineVault-v5.4.apk` and `CineVault.apk`, `version.json` updated to 5.4 / 19, website and
-  direct download links verified.
+- [x] Public release authorized by owner on 2026-12-18: committed and pushed to `main` as `e40b0d7`,
+  GitHub Release v5.4 published with `CineVault-v5.4.apk` and `CineVault.apk`, `version.json` updated to
+  5.4 / 19, raw manifest and direct download links verified (both GitHub APK URLs return 200 with the
+  pinned certificate and matching SHA-256; website script selects the v5.4 asset).
 - [x] Stop Codespace after build and transfer.
 
 ### Untested / limits
