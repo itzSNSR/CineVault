@@ -89,6 +89,22 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
         .followSslRedirects(true)
         .build()
 
+    // Public MovieBox web playback contract (same flow CineVault Desktop plays full movies with).
+    private val webOkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    @Volatile
+    private var webBearerToken: String? = null
+
+    @Volatile
+    private var webBearerExpiresAt: Long = 0L
+
+    private val webDetailPathCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private val responseCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
 
     private val diskCachePrefs = context.getSharedPreferences("moviebox_api_cache", Context.MODE_PRIVATE)
@@ -1901,6 +1917,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         var mainSubjectId: String = subjectId
 
+                        var rootDetailUrl: String = ""
+
                         var movieTitle: String = ""
 
                         try {
@@ -1909,6 +1927,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                             val detailResponse = parseJsonToMap(detailResponseRaw)
 
                             val detailData = detailResponse["data"] as? Map<String, Any?>
+
+                            rootDetailUrl = detailData?.get("detailUrl")?.toString() ?: ""
 
                             movieTitle = (detailData?.get("title") ?: detailData?.get("name") ?: detailData?.get("subjectName") ?: detailData?.get("title_en") ?: "").toString()
 
@@ -1983,15 +2003,69 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         if (finalResourceId != null) params["resourceId"] = finalResourceId
 
+                        val webDetailUrl = if (finalSubjectId == subjectId && rootDetailUrl.isNotBlank()) rootDetailUrl else null
+
+                        val webPlay = tryResolveWebPlayback(
+
+                            subjectId = finalSubjectId,
+
+                            season = if (isMovie) 0 else (resSe?.toIntOrNull() ?: 1),
+
+                            episode = if (isMovie) 0 else (resEp?.toIntOrNull() ?: 1),
+
+                            detailUrl = webDetailUrl
+
+                        )
+
+                        var data: Map<String, Any?> = emptyMap<String, Any?>()
+
+                        var streams: List<Map<String, Any?>> = emptyList()
+
+                        var globalCookie: Any = ""
+
+                        var webCaptions: List<MovieBoxWebCaption> = emptyList()
+
+                        if (webPlay != null) {
+
+                            webCaptions = webPlay.captions
+
+                            streams = webPlay.streams.map { ws ->
+
+                                mapOf(
+
+                                    "quality" to ws.quality,
+
+                                    "url" to ws.url,
+
+                                    "resolutions" to (if (ws.resolution > 0) ws.resolution.toString() else ""),
+
+                                    "resolution" to ws.resolution,
+
+                                    "size" to ws.size,
+
+                                    "signCookie" to MovieBoxWebContract.MEDIA_COOKIE,
+
+                                    "id" to ws.id,
+
+                                    "streamId" to ws.id
+
+                                )
+
+                            }
+
+                            Log.i("LocalMovieBoxServer", "Web playback resolved for $finalSubjectId: ${streams.size} stream(s), restricted=${webPlay.restricted}")
+
+                        } else {
+
                         val rawResponse = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/play-info/v2", params)
 
                         val responseMap = parseJsonToMap(rawResponse)
 
-                        val data = responseMap["data"] as? Map<String, Any?> ?: emptyMap<String, Any?>()
+                        data = responseMap["data"] as? Map<String, Any?> ?: emptyMap<String, Any?>()
 
-                        var streams = data["streamList"] as? List<Map<String, Any?>> ?: data["streams"] as? List<Map<String, Any?>> ?: emptyList()
+                        streams = data["streamList"] as? List<Map<String, Any?>> ?: data["streams"] as? List<Map<String, Any?>> ?: emptyList()
 
-                        val globalCookie = responseMap["signCookie"] ?: data["signCookie"] ?: ""
+                        globalCookie = responseMap["signCookie"] ?: data["signCookie"] ?: ""
 
                         // UGC BYPASS
 
@@ -2265,6 +2339,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                             }
                         }
 
+                        }
+
                         val prioritizedStreams = streams.map { it }
 
                         var workingUrl = ""
@@ -2392,6 +2468,24 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                         // apart: they are only used when nothing verifiable exists, and a
                         // URL already served for another episode is never reused.
                         val unverifiedCaptions = mutableListOf<Map<String, Any?>>()
+
+                        for (cap in webCaptions) {
+
+                            if (cap.url.isNotEmpty() && subtitlesMapped.none { it["url"] == cap.url }) {
+
+                                subtitlesMapped.add(mapOf(
+
+                                    "lan" to cap.lan,
+
+                                    "lanName" to (cap.lanName.ifEmpty { cap.lan }),
+
+                                    "url" to cap.url
+
+                                ))
+
+                            }
+
+                        }
 
                         // Captions come straight from the resource that is playing.
                         // This is the reference client's behaviour: no episode
@@ -3432,6 +3526,310 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
         }
         Log.d("LocalMovieBoxServer", "Episode resource for $subjectId S$seasonNum" + "E$episodeNum not in the first 8 pages")
         return null
+    }
+
+    private fun webBearer(forceNew: Boolean = false): String? {
+
+        val now = System.currentTimeMillis()
+
+        if (!forceNew) {
+
+            val cached = webBearerToken
+
+            if (!cached.isNullOrEmpty() && now < webBearerExpiresAt) return cached
+
+        }
+
+        return try {
+
+            val request = Request.Builder()
+
+                .url(MovieBoxWebContract.WEB_API + "/wefeed-h5api-bff/home")
+
+                .header("Accept", "application/json")
+
+                .header("Content-Type", "application/json")
+
+                .header("X-Client-Info", "{\"timezone\":\"Asia/Kolkata\"}")
+
+                .header("X-Request-Lang", "en")
+
+                .header("x-site-domain", "")
+
+                .header("Referer", MovieBoxWebContract.ORIGIN + "/")
+
+                .header("Origin", MovieBoxWebContract.ORIGIN)
+
+                .header("User-Agent", MovieBoxWebContract.USER_AGENT)
+
+                .header("X-Client-Token", MovieBoxWebContract.webClientToken())
+
+                .get()
+
+                .build()
+
+            webOkHttpClient.newCall(request).execute().use { response ->
+
+                if (!response.isSuccessful) return null
+
+                val xUser = response.header("x-user") ?: return null
+
+                val token = try {
+
+                    org.json.JSONObject(xUser).optString("token")
+
+                } catch (_: Exception) {
+
+                    ""
+
+                }
+
+                if (token.isBlank()) return null
+
+                webBearerToken = token
+
+                webBearerExpiresAt = System.currentTimeMillis() + 30 * 60 * 1000L
+
+                token
+
+            }
+
+        } catch (e: Exception) {
+
+            Log.w("LocalMovieBoxServer", "Web guest token request failed: ${e.message}")
+
+            null
+
+        }
+
+    }
+
+    private fun webGetJson(pathWithQuery: String, detailPath: String? = null, postBody: String? = null): org.json.JSONObject? {
+
+        var bearer = webBearer() ?: return null
+
+        for (attempt in 0..1) {
+
+            val referer = if (!detailPath.isNullOrEmpty()) {
+
+                "${MovieBoxWebContract.ORIGIN}/detail/$detailPath"
+
+            } else {
+
+                "${MovieBoxWebContract.ORIGIN}/"
+
+            }
+
+            try {
+
+                val requestBuilder = Request.Builder()
+
+                    .url(MovieBoxWebContract.WEB_API + pathWithQuery)
+
+                    .header("Accept", "application/json")
+
+                    .header("Content-Type", "application/json")
+
+                    .header("X-Client-Info", "{\"timezone\":\"Asia/Kolkata\"}")
+
+                    .header("X-Request-Lang", "en")
+
+                    .header("x-site-domain", "")
+
+                    .header("Referer", referer)
+
+                    .header("Origin", MovieBoxWebContract.ORIGIN)
+
+                    .header("User-Agent", MovieBoxWebContract.USER_AGENT)
+
+                    .header("Authorization", "Bearer $bearer")
+
+                if (postBody != null) {
+
+                    requestBuilder.post(RequestBody.create("application/json;charset=UTF-8".toMediaTypeOrNull(), postBody))
+
+                } else {
+
+                    requestBuilder.get()
+
+                }
+
+                val request = requestBuilder.build()
+
+                var retryWithFreshToken = false
+
+                webOkHttpClient.newCall(request).execute().use { response ->
+
+                    val body = response.body?.string() ?: ""
+
+                    val unauthorized = response.code == 401 ||
+
+                        body.contains("JWT token has expired") ||
+
+                        body.contains("\"code\":401") ||
+
+                        body.contains("\"code\": 401") ||
+
+                        body.contains("\"code\":441") ||
+
+                        body.contains("\"code\": 441")
+
+                    if (unauthorized && attempt == 0) {
+
+                        retryWithFreshToken = true
+
+                    } else {
+
+                        if (!response.isSuccessful) return null
+
+                        return try {
+
+                            org.json.JSONObject(body)
+
+                        } catch (_: Exception) {
+
+                            null
+
+                        }
+
+                    }
+
+                }
+
+                if (!retryWithFreshToken) return null
+
+            } catch (e: Exception) {
+
+                Log.w("LocalMovieBoxServer", "Web API request failed: ${e.message}")
+
+                return null
+
+            }
+
+            bearer = webBearer(forceNew = true) ?: return null
+
+        }
+
+        return null
+
+    }
+
+    private fun movieBoxDetailPath(subjectId: String, fallbackDetailUrl: String?): String? {
+
+        webDetailPathCache[subjectId]?.let { return it }
+
+        var detailUrl = fallbackDetailUrl
+
+        var title: String? = null
+
+        if (detailUrl.isNullOrBlank()) {
+
+            try {
+
+                val raw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to subjectId))
+
+                val data = parseJsonToMap(raw)["data"] as? Map<String, Any?>
+
+                detailUrl = data?.get("detailUrl")?.toString()
+
+                title = (data?.get("title") ?: data?.get("name"))?.toString()
+
+            } catch (_: Exception) {}
+
+        }
+
+        var path = MovieBoxWebContract.detailPathFromDetailUrl(detailUrl)
+
+        if (path == null && !title.isNullOrBlank()) {
+
+            path = webSearchDetailPath(subjectId, title)
+
+        }
+
+        if (path == null) return null
+
+        webDetailPathCache[subjectId] = path
+
+        return path
+
+    }
+
+    private fun webSearchDetailPath(subjectId: String, title: String): String? {
+
+        for (keyword in MovieBoxWebContract.searchKeywords(title)) {
+
+            val body = MovieBoxWebContract.buildSearchBody(keyword)
+
+            val json = webGetJson(MovieBoxWebContract.buildSearchPath(), detailPath = null, postBody = body) ?: continue
+
+            val path = MovieBoxWebContract.detailPathForSubject(json, subjectId)
+
+            if (path != null) {
+
+                Log.i("LocalMovieBoxServer", "Web search resolved detail path for $subjectId")
+
+                return path
+
+            }
+
+        }
+
+        return null
+
+    }
+
+    private fun tryResolveWebPlayback(
+
+        subjectId: String,
+
+        season: Int,
+
+        episode: Int,
+
+        detailUrl: String?
+
+    ): MovieBoxWebPlay? {
+
+        if (subjectId.isBlank()) return null
+
+        val detailPath = movieBoxDetailPath(subjectId, detailUrl) ?: return null
+
+        val playJson = webGetJson(
+
+            MovieBoxWebContract.buildPlayPath(subjectId, season, episode, detailPath),
+
+            detailPath
+
+        ) ?: return null
+
+        val play = MovieBoxWebContract.parsePlay(playJson, season, episode)
+
+        if (play.streams.isEmpty()) {
+
+            Log.i("LocalMovieBoxServer", "Web playback has no full stream for $subjectId (restricted=${play.restricted})")
+
+            return play
+
+        }
+
+        val streamId = play.streams.firstOrNull()?.id.orEmpty()
+
+        val captions = if (streamId.isNotEmpty()) {
+
+            webGetJson(MovieBoxWebContract.buildCaptionPath(subjectId, streamId), detailPath)
+
+                ?.let { MovieBoxWebContract.parseCaptions(it) }
+
+                ?: emptyList()
+
+        } else {
+
+            emptyList()
+
+        }
+
+        return play.copy(captions = captions)
+
     }
 
     private fun makeOfficialRequest(
