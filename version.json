@@ -1,7 +1,7 @@
 {
-  "versionName": "5.1",
-  "versionCode": 17,
+  "versionName": "5.4",
+  "versionCode": 19,
   "forceUpdate": false,
-  "changelog": "\u2022 Brand-new cinematic app intro with smoothly animated transitions and floating icons\n\u2022 Improved app startup experience\n\u2022 Live TV: fixed multiple previously unavailable channels\n\u2022 Live TV: improved channel loading and playback reliability\n\u2022 Downloads: fixed pause and resume issues\n\u2022 Player: improved pinch-to-zoom and fixed fullscreen rotation\n\u2022 Improved playback compatibility and overall stability\n\u2022 MovieBox, AniFam, Live TV, Cast, PiP and your saved data are unchanged",
-  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.1/CineVault-v5.1.apk"
+  "changelog": "\u2022 Fixed an issue where some movies played only a 15-minute preview instead of the full movie.\n\u2022 Improved MovieBox movie and series playback.\n\u2022 Improved detection of unavailable and incomplete streams.\n\u2022 Fixed playback issues caused by missing movie details.\n\u2022 Improved stream and episode selection.\n\u2022 Improved subtitle handling and download source selection.\n\u2022 More reliable playback source resolution.\n\u2022 Better handling of unavailable content.\n\u2022 Improved error handling when playback sources fail.",
+  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.4/CineVault-v5.4.apk"
 }
