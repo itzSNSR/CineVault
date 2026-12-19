@@ -1,5 +1,7 @@
 # CineVault
 
+🌐 **Official website:** [https://itzsnsr.github.io/CineVaultDownload/](https://itzsnsr.github.io/CineVaultDownload/)
+
 **CineVault by SNSR** — a fast, cinematic Android app for movies, TV shows, live TV and anime. Built with Kotlin and Jetpack Compose.
 
 ![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)
