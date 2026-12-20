@@ -35,12 +35,16 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.MovieSubject
 import com.example.ui.components.CineVaultMorphLoader
-import com.example.ui.theme.AccentAmber
+import com.example.ui.theme.Appearance
 import com.example.ui.theme.ObsidianDark
+import com.example.ui.theme.PosterLayout
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 fun Modifier.shimmerEffect(): Modifier = composed {
+    if (!Appearance.animationsEnabled) {
+        return@composed background(Color(0xFF23232A))
+    }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val startOffsetX by transition.animateFloat(
@@ -217,12 +221,19 @@ fun DashboardShimmerScreen() {
 @Composable
 fun MovieGridItem(
     movie: MovieSubject,
-    modifier: Modifier = Modifier.width(110.dp),
+    modifier: Modifier = Modifier,
     showRating: Boolean = false,
     onClick: () -> Unit
 ) {
+    val compact = Appearance.posterLayout == PosterLayout.COMPACT
+    val sizedModifier = if (modifier == Modifier) {
+        Modifier.width(if (compact) 92.dp else 110.dp)
+    } else {
+        modifier
+    }
+    val verticalGap = if (compact) 3.dp else 6.dp
     Column(
-        modifier = modifier
+        modifier = sizedModifier
             .clickable { onClick() }
     ) {
         Box(
@@ -258,16 +269,16 @@ fun MovieGridItem(
                 modifier = Modifier.fillMaxSize()
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(verticalGap))
         Text(
             text = movie.name,
-            fontSize = 13.sp,
+            fontSize = if (compact) 12.sp else 13.sp,
             fontWeight = FontWeight.Medium,
             color = TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        if (!movie.year.isNullOrBlank() && movie.year != "Not available") {
+        if (!compact && !movie.year.isNullOrBlank() && movie.year != "Not available") {
             Text(
                 text = movie.year,
                 fontSize = 11.sp,

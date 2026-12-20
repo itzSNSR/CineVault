@@ -750,7 +750,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
     ) {
         Column(
             modifier = Modifier
@@ -894,15 +894,13 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                         Text("Could Not Load Channels", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text(errorMessage ?: "", color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                         Spacer(modifier = Modifier.height(16.dp))
-                        Button(
+                        com.example.ui.components.LiquidGlassButton(
+                            text = "Retry",
+                            icon = Icons.Filled.Refresh,
                             onClick = {
                                 selectedCountryCode = selectedCountryCode // Re-trigger LaunchedEffect
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Retry")
-                        }
+                            }
+                        )
                     }
                 }
             } else if (filteredChannels.isEmpty()) {
@@ -917,7 +915,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                 // Grouped by Category View (Matching Screenshot 1)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 80.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 116.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     groupedChannels.forEach { (catName, catChannels) ->
@@ -969,7 +967,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel, initialQuer
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 80.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 116.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1322,7 +1320,7 @@ fun SelectCountryDialog(
 
                 if (isLoading) {
                     Box(modifier = Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = CinematicRed, modifier = Modifier.size(32.dp))
+                        CircularProgressIndicator(color = AccentContent, modifier = Modifier.size(32.dp))
                     }
                 } else {
                     LazyColumn(
@@ -1381,7 +1379,7 @@ fun SelectCountryDialog(
                     TextButton(onClick = onDismiss) {
                         Text(
                             text = "Close",
-                            color = CinematicRed,
+                            color = AccentContent,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
@@ -2465,7 +2463,7 @@ fun UnifiedLiveTvPlayerDialog(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = "LIVE • ${channel.category}",
-                                            color = CinematicRed,
+                                            color = AccentContent,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -2841,7 +2839,7 @@ fun UnifiedLiveTvPlayerDialog(
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            CircularProgressIndicator(color = CinematicRed, modifier = Modifier.size(36.dp))
+                            CircularProgressIndicator(color = AccentContent, modifier = Modifier.size(36.dp))
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
                                 text = if (attemptCount > 1) "Connecting to Live Stream (Attempt $attemptCount/$maxAttempts)..." else "Connecting to Live Stream...",

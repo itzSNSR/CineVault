@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.Appearance
+import com.example.ui.components.liquidGlass
+import com.example.ui.theme.AccentContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -53,10 +56,8 @@ fun DownloadSettingsSection() {
     val directory = remember(settings.usePublicStorage, hasStorageAccess) { DownloadStorage.directory(context, settings) }
     val free = remember(directory) { DownloadStorage.availableBytes(directory) }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-        shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SettingHeader("Parallel downloads", "Movies/episodes downloading at the same time")
@@ -70,7 +71,7 @@ fun DownloadSettingsSection() {
                 }
             }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+            HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.55f))
 
             SettingHeader("Connections per download", "Concurrent Range connections for one file (server permitting)")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -87,7 +88,7 @@ fun DownloadSettingsSection() {
                 color = TextSecondary, fontSize = 11.sp
             )
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+            HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.55f))
 
             SettingHeader("Default quality")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,7 +140,7 @@ fun DownloadSettingsSection() {
                 settings.autoSubtitles
             ) { value -> update { it.copy(autoSubtitles = value) } }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+            HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.55f))
 
             SwitchRow("Wi-Fi only", settings.wifiOnly) { value ->
                 update { it.copy(wifiOnly = value) }
@@ -159,7 +160,7 @@ fun DownloadSettingsSection() {
                     color = TextSecondary, fontSize = 11.sp
                 )
                 TextButton(onClick = { DownloadStorage.requestPublicStorageAccess(context) }) {
-                    Text("Grant storage access", color = CinematicRed, fontSize = 12.sp)
+                    Text("Grant storage access", color = AccentContent, fontSize = 12.sp)
                 }
             }
 
@@ -170,7 +171,7 @@ fun DownloadSettingsSection() {
                 color = TextSecondary, fontSize = 11.sp
             )
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+            HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.55f))
 
             SwitchRow("Retry failed downloads", settings.automaticRetry) { value ->
                 update { it.copy(automaticRetry = value) }
@@ -186,7 +187,7 @@ fun DownloadSettingsSection() {
                 }
             }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+            HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.55f))
 
             SettingHeader("Speed limit")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -222,7 +223,7 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
             checked = checked,
             onCheckedChange = onChange,
             colors = androidx.compose.material3.SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = Appearance.onAccent,
                 checkedTrackColor = CinematicRed
             )
         )

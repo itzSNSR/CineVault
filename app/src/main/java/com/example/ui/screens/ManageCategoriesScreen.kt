@@ -25,6 +25,8 @@ import coil.compose.AsyncImage
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
 
+val availableCastleCategories = com.example.data.castle.CastleRepository.genreCategories.toList()
+
 val availableMovieBoxCategories = listOf(
     3 to "Education",
     4 to "Music",
@@ -46,7 +48,7 @@ fun ManageCategoriesScreen(
     val activeCategories by viewModel.activeCategories.collectAsState()
     val activeIds = activeCategories.map { it.first }
 
-    LaunchedEffect(viewModel.isAniFam) {
+    LaunchedEffect(viewModel.activeProvider) {
         if (viewModel.isAniFam) {
             viewModel.loadAniFamGenres()
         }
@@ -79,7 +81,11 @@ fun ManageCategoriesScreen(
                 .padding(16.dp)
         ) {
             Text(
-                text = if (viewModel.isAniFam) "Select Anime Genres to pin to your Home Feed" else "Customize your Home Feed",
+                text = when {
+                    viewModel.isAniFam -> "Select Anime Genres to pin to your Home Feed"
+                    viewModel.isCastle -> "Select CASTLE genres to pin to your Home Feed"
+                    else -> "Customize your Home Feed"
+                },
                 color = TextSecondary,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(bottom = 20.dp)
@@ -162,7 +168,8 @@ fun ManageCategoriesScreen(
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(availableMovieBoxCategories) { cat ->
+                    val extraCategories = if (viewModel.isCastle) availableCastleCategories else availableMovieBoxCategories
+                    items(extraCategories) { cat ->
                         val isAdded = activeIds.contains(cat.first)
 
                         Row(

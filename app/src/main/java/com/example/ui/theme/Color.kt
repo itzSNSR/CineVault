@@ -1,22 +1,38 @@
 package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
-// Midnight Amethyst Theme Colors
-val ObsidianDark = Color(0xFF090A10)
-val ObsidianCard = Color(0xFF181422)
-val CinematicRed = Color(0xFF8B5CF6)
-val CrimsonRed = Color(0xFF6141AD)
-val AccentAmber = Color(0xFFFF8C00)
-val TextPrimary = Color(0xFFF5F5F7)
-val TextSecondary = Color(0xFFB8ABC9)
+// Dynamic CineVault palette. These are computed from [Appearance] snapshot
+// state, so every composable that reads them recomposes immediately when the
+// user changes the appearance mode or accent colour.
 
-// Legacy compatibility
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
+/** Primary brand accent. Follows the selected accent colour. */
+val CinematicRed: Color get() = Appearance.accent
 
-val GlassHighlight = Color(0xFFC4B5FD)
+/** Deeper shade of the accent for pressed states and subtle gradients. */
+val CrimsonRed: Color get() = lerp(Appearance.accent, Color.Black, 0.32f)
+
+/** Soft highlight derived from the accent (or a neutral sheen in Minimal mode). */
+val GlassHighlight: Color
+    get() = if (Appearance.isMinimal) {
+        Appearance.palette.textSecondary
+    } else {
+        lerp(Appearance.accent, Color.White, 0.62f)
+    }
+
+val ObsidianDark: Color get() = Appearance.palette.background
+val ObsidianCard: Color get() = Appearance.palette.surface
+val ObsidianElevated: Color get() = Appearance.palette.surfaceElevated
+val TextPrimary: Color get() = Appearance.palette.textPrimary
+val TextSecondary: Color get() = Appearance.palette.textSecondary
+val OutlineSubtle: Color get() = Appearance.palette.outline
+
+/** Readable accent foreground for labels and icons. */
+val AccentContent: Color get() = Appearance.accentContent
+
+/** Subtle accent-tinted container for selected controls. */
+val AccentContainer: Color get() = Appearance.accentContainer
+
+/** Readable text/icon colour on top of a solid accent fill. */
+val OnAccent: Color get() = Appearance.onAccent

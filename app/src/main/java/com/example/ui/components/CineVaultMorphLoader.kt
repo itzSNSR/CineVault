@@ -35,6 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.theme.Appearance
 import com.example.ui.theme.CinematicRed
 import com.example.ui.theme.CrimsonRed
 import com.example.ui.theme.GlassHighlight
@@ -56,7 +57,7 @@ fun CineVaultMorphLoader(
     showGlow: Boolean = true
 ) {
     val context = LocalContext.current
-    val reducedMotion = remember(context) {
+    val systemReducedMotion = remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             !ValueAnimator.areAnimatorsEnabled()
         } else {
@@ -67,6 +68,7 @@ fun CineVaultMorphLoader(
             ) == 0f
         }
     }
+    val reducedMotion = systemReducedMotion || !Appearance.animationsEnabled
     val transition = rememberInfiniteTransition(label = "cinevault-morph")
     val animatedPhase by transition.animateFloat(
         initialValue = 0f,

@@ -46,6 +46,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.MovieSubject
 import com.example.data.network.OttPlatform
 import com.example.data.network.TmdbOttService
+import com.example.ui.components.LiquidGlassButton
 import com.example.ui.theme.CinematicRed
 import com.example.ui.theme.ObsidianDark
 import com.example.ui.theme.TextPrimary
@@ -272,15 +273,12 @@ fun OttHubScreen(
                             color = Color(0xFFCCCCCC),
                             fontSize = 15.sp
                         )
-                        Button(
-                            onClick = { reloadTrigger++ },
-                            colors = ButtonDefaults.buttonColors(containerColor = platform.brandColor),
-                            shape = RoundedCornerShape(20.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = Color.White)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Retry", color = Color.White)
-                        }
+                        LiquidGlassButton(
+                            text = "Retry",
+                            icon = Icons.Default.Refresh,
+                            accent = platform.brandColor,
+                            onClick = { reloadTrigger++ }
+                        )
                     }
                 }
             }
@@ -431,36 +429,17 @@ fun OttHubScreen(
                             Spacer(modifier = Modifier.height(14.dp))
 
                             // Dynamic themed Play Button
-                            val isBrightAccent = platform.id == "appletv" || platform.id == "prime"
-                            val playTextColor = if (isBrightAccent) Color.Black else Color.White
-
-                            Button(
+                            LiquidGlassButton(
+                                text = "Play",
+                                icon = Icons.Default.PlayArrow,
+                                accent = platform.brandColor,
                                 onClick = {
                                     viewModel.selectSubject(heroItem)
                                     if (!heroItem.isTvShow) {
                                         viewModel.selectMovieDirect()
                                     }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = platform.brandColor
-                                ),
-                                shape = RoundedCornerShape(24.dp),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Play",
-                                    tint = playTextColor,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Play",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = playTextColor
-                                )
-                            }
+                                }
+                            )
                         }
                     }
                 }

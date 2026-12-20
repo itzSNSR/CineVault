@@ -39,7 +39,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playbackProgressMs = positionMs
         mediaDurationMs = durationMs
         if (subject.isTvShow && episode == null) return
-        val historyId = com.example.data.local.historyKey(prefs.isAniFam, subject.id,
+        val historyId = com.example.data.local.historyKey(prefs.activeProvider, subject.id,
             episode?.seasonNumber ?: 0, episode?.episodeNumber ?: 0)
 
         viewModelScope.launch {

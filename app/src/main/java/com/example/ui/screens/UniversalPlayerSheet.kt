@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -278,7 +279,7 @@ internal fun UniversalPlayerSheet(
                                     TextButton(onClick = onRetrySubtitles) {
                                         Icon(Icons.Filled.Refresh, contentDescription = null, tint = CinematicRed, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Retry", color = CinematicRed, fontSize = 12.sp)
+                                        Text("Retry", color = AccentContent, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -348,10 +349,10 @@ private fun PlayerTabRow(selected: PlayerTab, onSelect: (PlayerTab) -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (isSelected) CinematicRed.copy(alpha = 0.24f) else ObsidianCard.copy(alpha = 0.5f))
+                    .background(if (isSelected) Appearance.accentContainer else ObsidianCard.copy(alpha = 0.5f))
                     .border(
                         1.dp,
-                        if (isSelected) CinematicRed.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.06f),
+                        if (isSelected) AccentContent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.06f),
                         RoundedCornerShape(12.dp)
                     )
                     .clickable(role = Role.Tab) { onSelect(tab) }
@@ -361,7 +362,7 @@ private fun PlayerTabRow(selected: PlayerTab, onSelect: (PlayerTab) -> Unit) {
                 Icon(
                     tab.icon,
                     contentDescription = null,
-                    tint = if (isSelected) GlassHighlight else TextSecondary,
+                    tint = if (isSelected) AccentContent else TextSecondary,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.height(3.dp))
@@ -561,7 +562,7 @@ private fun SurroundModeCard(mode: SurroundMode, selected: Boolean, enabled: Boo
         colors = CardDefaults.cardColors(
             containerColor = when {
                 !enabled -> ObsidianCard.copy(alpha = 0.3f)
-                selected -> CinematicRed.copy(alpha = 0.22f)
+                selected -> Appearance.accentContainer
                 else -> ObsidianCard.copy(alpha = 0.55f)
             }
         ),
@@ -667,7 +668,7 @@ fun FullScreenLockButton(
         Icon(
             imageVector = if (locked) Icons.Filled.ScreenLockPortrait else Icons.Filled.LockOpen,
             contentDescription = if (locked) "Unlock player" else if (seekOnly) "Lock seeking" else "Lock all controls",
-            tint = if (locked) Color.White else GlassHighlight,
+            tint = Color.White,
             modifier = Modifier.size(18.dp)
         )
     }

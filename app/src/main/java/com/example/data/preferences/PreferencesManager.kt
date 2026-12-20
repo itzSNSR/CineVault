@@ -10,6 +10,7 @@ class PreferencesManager(context: Context) {
     companion object {
         const val PROVIDER_MOVIEBOX = "moviebox"
         const val PROVIDER_ANIFAM = "anifam"
+        const val PROVIDER_CASTLE = "castle"
         const val KEY_ACTIVE_PROVIDER = "active_provider"
         const val KEY_SP_CODE = "sp_code"
         const val KEY_LOCAL_ISO = "custom_local_iso"
@@ -28,6 +29,9 @@ class PreferencesManager(context: Context) {
 
     val isAniFam: Boolean
         get() = activeProvider == PROVIDER_ANIFAM
+
+    val isCastle: Boolean
+        get() = activeProvider == PROVIDER_CASTLE
 
     fun getActiveCategories(provider: String = activeProvider): String? {
         val key = "active_categories_$provider"

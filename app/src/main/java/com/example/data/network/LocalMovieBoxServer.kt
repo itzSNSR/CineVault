@@ -280,6 +280,19 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                 }
 
+                // Local fixture subtitle tracks for the CASTLE provider. These
+                // are static demo captions for bundled sample content only.
+                if (path.startsWith("/castle-subtitle/")) {
+                    val lang = path.removePrefix("/castle-subtitle/").substringBefore(".")
+                    val cues = if (lang.equals("hi", ignoreCase = true)) {
+                        "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nCASTLE फिक्सचर उपशीर्षक चालू है।\n\n00:00:05.000 --> 00:00:08.000\nहिंदी उपशीर्षक ट्रैक लोड हुआ।\n"
+                    } else {
+                        "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nCASTLE fixture subtitles are working.\n\n00:00:05.000 --> 00:00:08.000\nEnglish subtitle track loaded.\n"
+                    }
+                    sendResponse(socket, 200, cues, "text/vtt; charset=utf-8")
+                    return@withContext
+                }
+
                 Log.i("LocalMovieBoxServer", "Incoming: $method $pathAndQuery")
 
                 val responsePair = routeRequest(method, path, query, body)
@@ -3812,7 +3825,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         }
 
-        val streamId = play.streams.firstOrNull()?.id.orEmpty()
+        val streamId = play.streams.firstOrNull { it.id.isNotEmpty() }?.id.orEmpty()
 
         val captions = if (streamId.isNotEmpty()) {
 

@@ -96,7 +96,7 @@ fun CineVaultStartupIntro(
 @Composable
 private fun IntroOverlay(appReady: Boolean, state: CineVaultIntroState) {
     val context = LocalContext.current
-    val motionEnabled = remember(context) { animationsEnabled(context) }
+    val motionEnabled = remember(context) { animationsEnabled(context) } && com.example.ui.theme.Appearance.animationsEnabled
     val result = rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.cinevault_intro_center))
     val composition by result
     val icons = remember(context) {

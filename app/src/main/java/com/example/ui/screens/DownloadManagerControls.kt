@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.Appearance
+import com.example.ui.components.liquidGlass
+import com.example.ui.theme.AccentContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -56,10 +59,8 @@ fun DownloadManagerToolbar(
     val failed = active.count { it.status == android.app.DownloadManager.STATUS_FAILED }
     val totalSpeed = active.sumOf { it.bytesPerSecond }
 
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-        shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).liquidGlass(radius = 18.dp, alpha = 0.50f)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -78,7 +79,7 @@ fun DownloadManagerToolbar(
                 }
                 Text(
                     "Limit ${com.example.data.download.DownloadPreferences.current.parallelDownloads}",
-                    color = CinematicRed,
+                    color = AccentContent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )

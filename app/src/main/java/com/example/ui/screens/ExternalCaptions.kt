@@ -12,6 +12,7 @@ import androidx.media3.ui.SubtitleView
 import com.example.util.CaptionDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,35 +26,49 @@ internal fun ExternalCaptions(player: ExoPlayer, url: String, local: Boolean, re
     headers: Map<String, String> = emptyMap(),
     onFailure: (Boolean) -> Unit) {
     var timeline by remember(url, retry) { mutableStateOf<Subtitle?>(null) }
+    var cues by remember(url, retry) { mutableStateOf<List<Cue>>(emptyList()) }
     val report by rememberUpdatedState(onFailure)
     LaunchedEffect(url, retry) {
         report(false)
-        try {
-            timeline = withContext(Dispatchers.IO) {
-                val document = if (local) File(url).inputStream().use(CaptionDocument::read)
-                    else {
-                        // Fetch with the same headers as the stream itself, exactly
-                        // like the reference player, which lets ExoPlayer download
-                        // the subtitle through its own HTTP data source.
-                        val request = Request.Builder().url(url).apply {
-                            headers.forEach { (name, value) -> addHeader(name, value) }
-                        }.build()
-                        captionClient.newCall(request).execute().use { response ->
-                            check(response.isSuccessful) { "HTTP ${response.code}" }
-                            response.body!!.byteStream().use(CaptionDocument::read)
+        var loadedTimeline: Subtitle? = null
+        var attempts = 0
+        while (loadedTimeline == null && attempts < 3) {
+            attempts++
+            try {
+                loadedTimeline = withContext(Dispatchers.IO) {
+                    val document = if (local) File(url).inputStream().use(CaptionDocument::read)
+                        else {
+                            // Fetch with the same headers as the stream itself.
+                            val request = Request.Builder().url(url).apply {
+                                headers.forEach { (name, value) -> addHeader(name, value) }
+                            }.build()
+                            captionClient.newCall(request).execute().use { response ->
+                                check(response.isSuccessful) { "HTTP ${response.code}" }
+                                response.body!!.byteStream().use(CaptionDocument::read)
+                            }
                         }
-                    }
-                document.timeline().also { require(it.eventTimeCount > 0) }
+                    document.timeline().also { require(it.eventTimeCount > 0) }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Transient provider/CDN failures are retried before giving up,
+                // so a caption does not stay blank on a single bad fetch.
+                if (attempts < 3) delay(350L * attempts)
             }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-          catch (_: Exception) { report(true) }
+        }
+        val loaded = loadedTimeline
+        if (loaded == null) {
+            report(true)
+        } else {
+            timeline = loaded
+        }
     }
-    var cues by remember(url, retry) { mutableStateOf<List<Cue>>(emptyList()) }
     LaunchedEffect(player, timeline, delayMs) {
         val track = timeline ?: return@LaunchedEffect
-        while (true) {
+        while (isActive) {
             cues = track.getCues((player.currentPosition - delayMs) * 1000L)
-            delay(75)
+            delay(60)
         }
     }
     AndroidView(factory = { SubtitleView(it) }, modifier = Modifier.fillMaxSize(), update = {

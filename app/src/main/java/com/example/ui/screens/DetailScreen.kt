@@ -6,6 +6,11 @@ import com.example.ui.components.LiquidDots
 import com.example.ui.components.EpisodeSearchField
 import com.example.ui.components.LiquidFilterChip
 import com.example.ui.components.LiquidGlassButton
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassSecondaryButton
+import com.example.ui.glass.LocalGlassBackdrop
+import com.example.ui.glass.cineBackdropLayer
+import com.example.ui.glass.rememberCineLayerBackdrop
 import com.example.ui.theme.glass
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -89,7 +94,7 @@ import androidx.compose.ui.draw.rotate
 fun DetailScreen(viewModel: MovieViewModel) {
     val subject = viewModel.selectedSubject ?: return
     val allHistory by viewModel.historyList.collectAsState()
-    val history = allHistory.filter { it.titleKey == historyKey(viewModel.isAniFam, subject.id, 0, 0) }
+    val history = allHistory.filter { it.titleKey == historyKey(viewModel.activeProvider, subject.id, 0, 0) }
     val last = history.firstOrNull()
     val resume = last?.takeIf { it.resumePosition > 0 }
     var expanded by remember(subject.id) { mutableStateOf(false) }
@@ -144,14 +149,22 @@ fun DetailScreen(viewModel: MovieViewModel) {
         viewModel.closeDetail()
     }
 
+    val detailBgBackdrop = rememberCineLayerBackdrop()
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ObsidianDark)
+        modifier = Modifier.fillMaxSize()
     ) {
+        // Non-recursive background layer so Play/Resume/Download/Watchlist refract real pixels.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .cineBackdropLayer(detailBgBackdrop)
+                .cineVaultScreenBackground()
+        )
+        CompositionLocalProvider(LocalGlassBackdrop provides detailBgBackdrop) {
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             // Backdrop and poster cover
             item {
+                val coverBackdrop = rememberCineLayerBackdrop()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -169,46 +182,54 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             ?: androidx.compose.ui.graphics.painter.ColorPainter(ambientColor)
                     }
 
-                    AsyncImage(
-                        model = coil.request.ImageRequest.Builder(LocalContext.current)
-                            .data(optimalBackdropUrl)
-                            .memoryCacheKey(optimalBackdropUrl)
-                            .diskCacheKey(optimalBackdropUrl)
-                            .precision(coil.size.Precision.EXACT)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = subject.name,
-                        contentScale = ContentScale.Crop,
-                        placeholder = placeholderPainter,
-                        error = placeholderPainter,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    // Backdrop gradient
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.5f),
-                                        ObsidianDark
+                            .cineBackdropLayer(coverBackdrop)
+                    ) {
+                        AsyncImage(
+                            model = coil.request.ImageRequest.Builder(LocalContext.current)
+                                .data(optimalBackdropUrl)
+                                .memoryCacheKey(optimalBackdropUrl)
+                                .diskCacheKey(optimalBackdropUrl)
+                                .precision(coil.size.Precision.EXACT)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = subject.name,
+                            contentScale = ContentScale.Crop,
+                            placeholder = placeholderPainter,
+                            error = placeholderPainter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        // Backdrop gradient
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = 0.5f),
+                                            ObsidianDark
+                                        )
                                     )
                                 )
-                            )
-                    )
+                        )
+                    }
 
                     // Close Button
-                    IconButton(
+                    LiquidGlassIconButton(
+                        icon = Icons.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White,
+                        size = 42.dp,
+                        backdrop = coverBackdrop,
                         onClick = { viewModel.closeDetail() },
                         modifier = Modifier
                             .statusBarsPadding()
                             .padding(top = 16.dp, start = 16.dp)
                             .align(Alignment.TopStart)
-                            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
                             .testTag("detail_close_button")
-                    ) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
+                    )
                 }
             }
 
@@ -237,7 +258,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                     ) {
                         if (!subject.rating.isNullOrBlank() && subject.rating != "Not available" && subject.rating != "0" && subject.rating != "0.0") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Star, contentDescription = "Rating", tint = AccentAmber, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Star, contentDescription = "Rating", tint = AccentContent, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(subject.rating, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
@@ -263,38 +284,58 @@ fun DetailScreen(viewModel: MovieViewModel) {
                         },
                         modifier = Modifier.fillMaxWidth().testTag("play_movie_button")
                     )
-                    if (last?.isTvShow == true) Text("Last watched · S${last.season} E${last.episode}", color = TextSecondary)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconButton(onClick = { viewModel.toggleFavorite(subject) }) {
-                            Icon(
-                                imageVector = if (isFav) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = if (isFav) "Remove from watchlist" else "Add to watchlist",
-                                tint = if (isFav) CinematicRed else TextPrimary,
-                                modifier = Modifier.size(28.dp)
+                    if (last?.isTvShow == true) {
+                        Spacer(Modifier.height(2.dp))
+                        Text("Last watched · S${last.season} E${last.episode}", color = TextSecondary, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    // Equal-height secondary actions: watchlist, optional Start over and Download.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassIconButton(
+                            icon = if (isFav) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isFav) "Remove from watchlist" else "Add to watchlist",
+                            tint = if (isFav) AccentContent else TextPrimary,
+                            size = 44.dp,
+                            onClick = { viewModel.toggleFavorite(subject) },
+                            modifier = Modifier.testTag("favorite_button")
+                        )
+                        if (resume != null) {
+                            LiquidGlassSecondaryButton(
+                                text = "Start over",
+                                icon = Icons.Filled.Replay,
+                                onClick = { viewModel.resumeHistory(resume, true) },
+                                modifier = Modifier.weight(1f).testTag("start_over_button")
                             )
                         }
-                        if (resume != null) TextButton(onClick = { viewModel.resumeHistory(resume, true) }) { Text("Start over") }
-                        LiquidGlassButton(
+                        LiquidGlassSecondaryButton(
                             text = if (subject.isTvShow) "Download E${episode?.episodeNumber ?: 1}" else "Download",
                             icon = Icons.Filled.Download,
                             enabled = !subject.isTvShow || episode != null,
                             onClick = {
                                 openDownloadDialog(if (subject.isTvShow) episode else null)
-                            }
+                            },
+                            modifier = Modifier.weight(1f).testTag("download_button")
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
                     // Genres row
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(subject.genres) { gen ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-                                shape = RoundedCornerShape(4.dp)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Appearance.palette.surfaceElevated)
+                                    .border(1.dp, Appearance.palette.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = gen,
                                     fontSize = 11.sp,
-                                    color = TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    color = TextSecondary
                                 )
                             }
                         }
@@ -476,7 +517,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                     },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = AccentAmber
+                                    color = AccentContent
                                 )
                                 history.firstOrNull { it.episode == ep.episodeNumber && it.season == ep.seasonNumber }?.let {
                                     LinearProgressIndicator(progress = { (it.seeTime.toFloat() / it.totalTime.coerceAtLeast(1)).coerceIn(0f, 1f) })
@@ -605,8 +646,9 @@ fun DetailScreen(viewModel: MovieViewModel) {
             } }
             // Bottom space
             item {
-                Spacer(modifier = Modifier.height(40.dp))
+                Spacer(modifier = Modifier.navigationBarsPadding().height(96.dp))
             }
+        }
         }
     }
 

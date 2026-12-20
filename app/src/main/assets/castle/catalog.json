@@ -1,0 +1,423 @@
+{
+  "version": 1,
+  "sections": [
+    { "id": "trending", "title": "Trending on CASTLE", "items": ["c1", "c6", "c2", "c7", "c3", "c9"] },
+    { "id": "movies", "title": "Blockbuster Movies", "items": ["c2", "c5", "c4", "c10", "c3"] },
+    { "id": "series", "title": "Binge-worthy Series", "items": ["c6", "c8", "c7", "c9"] }
+  ],
+  "subjects": {
+    "c1": {
+      "id": "c1",
+      "title": "Neon Horizon",
+      "type": "movie",
+      "year": "2025",
+      "rating": "8.4",
+      "genres": ["Sci-Fi", "Thriller", "Action"],
+      "tint": "#1E3A5F",
+      "duration": "128 min",
+      "description": "A pilot discovers a hidden signal at the edge of a city that never sleeps. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "A. Rao", "role": "Lead" },
+        { "name": "M. Sen", "role": "Supporting" }
+      ],
+      "audio": ["English", "Hindi"],
+      "playback": {
+        "streams": [
+          { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+          { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" },
+          { "quality": "480p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", "size": "Sample" }
+        ],
+        "subtitles": [
+          { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" },
+          { "language": "Hindi", "url": "http://127.0.0.1:3000/castle-subtitle/hi.vtt", "format": "vtt" }
+        ]
+      }
+    },
+    "c2": {
+      "id": "c2",
+      "title": "Midnight Heist",
+      "type": "movie",
+      "year": "2024",
+      "rating": "7.6",
+      "genres": ["Action", "Thriller"],
+      "tint": "#5B2333",
+      "duration": "112 min",
+      "description": "A crew plans one last job during a city-wide blackout. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "K. Iyer", "role": "Lead" }
+      ],
+      "audio": ["English"],
+      "playback": {
+        "streams": [
+          { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+          { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+        ],
+        "subtitles": [
+          { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+        ]
+      }
+    },
+    "c3": {
+      "id": "c3",
+      "title": "Echoes of Tomorrow",
+      "type": "movie",
+      "year": "2025",
+      "rating": "7.9",
+      "genres": ["Sci-Fi", "Drama"],
+      "tint": "#23405B",
+      "duration": "119 min",
+      "description": "A researcher hears messages from a future she has not lived yet. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "R. Menon", "role": "Lead" }
+      ],
+      "audio": ["English", "Hindi"],
+      "playback": {
+        "streams": [
+          { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+          { "quality": "480p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", "size": "Sample" }
+        ],
+        "subtitles": [
+          { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" },
+          { "language": "Hindi", "url": "http://127.0.0.1:3000/castle-subtitle/hi.vtt", "format": "vtt" }
+        ]
+      }
+    },
+    "c4": {
+      "id": "c4",
+      "title": "The Last Laugh",
+      "type": "movie",
+      "year": "2023",
+      "rating": "7.1",
+      "genres": ["Comedy", "Drama"],
+      "tint": "#5A4A1E",
+      "duration": "96 min",
+      "description": "A retired comedian returns to the stage for one final show. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "S. Das", "role": "Lead" }
+      ],
+      "audio": ["English"],
+      "playback": {
+        "streams": [
+          { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+        ],
+        "subtitles": []
+      }
+    },
+    "c5": {
+      "id": "c5",
+      "title": "Silent Tide",
+      "type": "movie",
+      "year": "2024",
+      "rating": "7.8",
+      "genres": ["Thriller", "Drama"],
+      "tint": "#1F3B3A",
+      "duration": "104 min",
+      "description": "A quiet coastal town hides a secret beneath the water line. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "N. Pillai", "role": "Lead" }
+      ],
+      "audio": ["English"],
+      "playback": {
+        "streams": [
+          { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+          { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+        ],
+        "subtitles": [
+          { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+        ]
+      }
+    },
+    "c6": {
+      "id": "c6",
+      "title": "Vault Keepers",
+      "type": "series",
+      "year": "2026",
+      "rating": "8.7",
+      "genres": ["Fantasy", "Adventure"],
+      "tint": "#3B2A5B",
+      "duration": "45 min",
+      "description": "Three keepers guard the last vault of stories. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "T. Nair", "role": "Keeper" },
+        { "name": "V. Shah", "role": "Archivist" }
+      ],
+      "audio": ["English", "Hindi"],
+      "seasons": [
+        {
+          "number": 1,
+          "episodes": [
+            {
+              "number": 1, "title": "The Iron Gate", "duration": "44 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" },
+                  { "language": "Hindi", "url": "http://127.0.0.1:3000/castle-subtitle/hi.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 2, "title": "The Glass Key", "duration": "46 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+                  { "quality": "480p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 3, "title": "The Last Page", "duration": "45 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "number": 2,
+          "episodes": [
+            {
+              "number": 1, "title": "A New Keeper", "duration": "45 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 2, "title": "The Broken Seal", "duration": "47 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "c7": {
+      "id": "c7",
+      "title": "Orbit Station",
+      "type": "series",
+      "year": "2025",
+      "rating": "8.2",
+      "genres": ["Sci-Fi", "Drama"],
+      "tint": "#17324D",
+      "duration": "42 min",
+      "description": "The crew of a research station faces a year in isolation. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "P. Kulkarni", "role": "Commander" }
+      ],
+      "audio": ["English"],
+      "seasons": [
+        {
+          "number": 1,
+          "episodes": [
+            {
+              "number": 1, "title": "Docking", "duration": "42 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 2, "title": "Signal Loss", "duration": "43 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 3, "title": "Return Window", "duration": "44 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" }
+                ],
+                "subtitles": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "c8": {
+      "id": "c8",
+      "title": "Small Town Stories",
+      "type": "series",
+      "year": "2024",
+      "rating": "7.4",
+      "genres": ["Drama", "Comedy"],
+      "tint": "#4A3A2A",
+      "duration": "38 min",
+      "description": "Everyday life and small victories in a hill town. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "L. Thomas", "role": "Lead" }
+      ],
+      "audio": ["English"],
+      "seasons": [
+        {
+          "number": 1,
+          "episodes": [
+            {
+              "number": 1, "title": "New Neighbours", "duration": "38 min",
+              "playback": {
+                "streams": [
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" },
+                  { "quality": "480p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 2, "title": "Market Day", "duration": "37 min",
+              "playback": {
+                "streams": [
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "number": 2,
+          "episodes": [
+            {
+              "number": 1, "title": "The Festival", "duration": "39 min",
+              "playback": {
+                "streams": [
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 2, "title": "Homecoming", "duration": "40 min",
+              "playback": {
+                "streams": [
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+                ],
+                "subtitles": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "c9": {
+      "id": "c9",
+      "title": "Shadow Lines",
+      "type": "series",
+      "year": "2025",
+      "rating": "8.0",
+      "genres": ["Thriller", "Action"],
+      "tint": "#3A1F2B",
+      "duration": "48 min",
+      "description": "An investigator follows a trail that crosses every border. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "A. Bose", "role": "Lead" }
+      ],
+      "audio": ["English", "Hindi"],
+      "seasons": [
+        {
+          "number": 1,
+          "episodes": [
+            {
+              "number": 1, "title": "First Clue", "duration": "48 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+                  { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" },
+                  { "language": "Hindi", "url": "http://127.0.0.1:3000/castle-subtitle/hi.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 2, "title": "Crossing", "duration": "47 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            },
+            {
+              "number": 3, "title": "End of the Line", "duration": "49 min",
+              "playback": {
+                "streams": [
+                  { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" }
+                ],
+                "subtitles": [
+                  { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "c10": {
+      "id": "c10",
+      "title": "Sky Riders",
+      "type": "movie",
+      "year": "2026",
+      "rating": "7.5",
+      "genres": ["Adventure", "Animation", "Fantasy"],
+      "tint": "#145A5A",
+      "duration": "98 min",
+      "description": "Young pilots race across floating islands. Fixture entry for the CASTLE provider test catalog.",
+      "cast": [
+        { "name": "J. Fernandes", "role": "Voice" }
+      ],
+      "audio": ["English"],
+      "playback": {
+        "streams": [
+          { "quality": "1080p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4", "size": "Sample" },
+          { "quality": "720p", "url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4", "size": "Sample" }
+        ],
+        "subtitles": [
+          { "language": "English", "url": "http://127.0.0.1:3000/castle-subtitle/en.vtt", "format": "vtt" }
+        ]
+      }
+    }
+  }
+}

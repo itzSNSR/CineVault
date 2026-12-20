@@ -1,7 +1,7 @@
 {
-  "versionName": "5.4",
-  "versionCode": 19,
+  "versionName": "5.6",
+  "versionCode": 20,
   "forceUpdate": false,
-  "changelog": "\u2022 Fixed an issue where some movies played only a 15-minute preview instead of the full movie.\n\u2022 Improved MovieBox movie and series playback.\n\u2022 Improved detection of unavailable and incomplete streams.\n\u2022 Fixed playback issues caused by missing movie details.\n\u2022 Improved stream and episode selection.\n\u2022 Improved subtitle handling and download source selection.\n\u2022 More reliable playback source resolution.\n\u2022 Better handling of unavailable content.\n\u2022 Improved error handling when playback sources fail.",
-  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.4/CineVault-v5.4.apk"
+  "changelog": "✨ What's new\n• Added CASTLE provider integration.\n• Redesigned Liquid Glass interface with floating navigation, liquid physics & haptic feedback.\n• Enhanced glass buttons and optical refraction effects.\n• Introduced Personalization settings with live theme preview.\n• Modern Minimal interface with classic boxy Legacy bottom bar.\n• Light, Dark, AMOLED and Follow System appearances.\n• Preset and custom accent colours.\n\n🛠️ Fixes & improvements\n• Fixed subtitle issues and improved player gesture indicators.\n• Improved navigation animations and screen layouts.\n• Improved theme consistency, performance & stability.",
+  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v5.6/CineVault-v5.6.apk"
 }

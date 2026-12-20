@@ -89,7 +89,7 @@ fun DocsScreen(viewModel: MovieViewModel, onClose: () -> Unit) {
                         Text(
                             text = "Decompiled BFF Protocol & Handshake v16.2.1",
                             fontSize = 11.sp,
-                            color = AccentAmber
+                            color = AccentContent
                         )
                     }
                 },
@@ -111,7 +111,7 @@ fun DocsScreen(viewModel: MovieViewModel, onClose: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(ObsidianDark)
+                .cineVaultScreenBackground()
         ) {
             // Search Input Block
             OutlinedTextField(
@@ -250,7 +250,7 @@ fun SectionView(section: DocSection, onCopy: (String, String) -> Unit) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = section.subtitle,
-            color = AccentAmber,
+            color = AccentContent,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold
         )
@@ -282,7 +282,7 @@ fun SectionView(section: DocSection, onCopy: (String, String) -> Unit) {
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            color = CinematicRed
+                            color = AccentContent
                         )
                         IconButton(
                             onClick = { onCopy(section.codeBlock, section.subtitle) },

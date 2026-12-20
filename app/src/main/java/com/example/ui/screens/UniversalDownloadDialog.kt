@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.material3.LocalContentColor
+import com.example.ui.theme.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -263,7 +265,7 @@ fun UniversalDownloadDialog(
                             }) { Text("Select / deselect season", fontSize = 12.sp) }
                             Text(
                                 "${selected.size} selected",
-                                color = CinematicRed,
+                                color = AccentContent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -278,9 +280,12 @@ fun UniversalDownloadDialog(
                             },
                             shape = RoundedCornerShape(10.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) Color(0xFF271B1B) else ObsidianCard
+                                containerColor = if (isSelected) Appearance.accentContainer else Appearance.palette.surface
                             ),
-                            border = if (isSelected) BorderStroke(1.dp, CinematicRed) else null
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) Appearance.accentContent.copy(alpha = 0.65f) else Appearance.palette.outline
+                            )
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
@@ -307,13 +312,13 @@ fun UniversalDownloadDialog(
                                 Box(
                                     modifier = Modifier.size(22.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSelected) CinematicRed else Color.Transparent),
+                                        .background(if (isSelected) Appearance.accent else Color.Transparent),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
                                         if (!isSelected) {
                                             drawCircle(
-                                                color = Color(0xFF6B7280),
+                                                color = Appearance.palette.textSecondary.copy(alpha = 0.6f),
                                                 style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())
                                             )
                                         }
@@ -321,7 +326,7 @@ fun UniversalDownloadDialog(
                                     if (isSelected) Icon(
                                         Icons.Filled.Check,
                                         contentDescription = "Selected",
-                                        tint = Color.White,
+                                        tint = Appearance.onAccent,
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
@@ -337,6 +342,8 @@ fun UniversalDownloadDialog(
                     SectionTitle("Video quality")
                     if (qualities.isEmpty()) {
                         Text(if (loading) "Checking this source…" else "The provider did not report downloadable qualities.", color = TextSecondary, fontSize = 12.sp)
+                    } else if (qualities.size == 1) {
+                        Text("${qualities.first()} is the only downloadable quality for this title.", color = TextSecondary, fontSize = 12.sp)
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             qualities.forEach { value ->
@@ -350,7 +357,7 @@ fun UniversalDownloadDialog(
                     }
                 }
 
-                if (options.isSeries && qualities.isNotEmpty()) {
+                if (options.isSeries && qualities.size > 1) {
                     item {
                         SectionTitle("When a quality is unavailable")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -412,10 +419,13 @@ fun UniversalDownloadDialog(
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
-                Button(
+                com.example.ui.components.LiquidGlassButton(
+                    text = if (options.isSeries) "Download ${selected.size} episode${if (selected.size == 1) "" else "s"}" else "Download",
+                    icon = Icons.Filled.Download,
+                    enabled = !loading && quality in qualities && quality.isNotBlank() && (!options.isSeries || selected.isNotEmpty()),
                     onClick = {
-                        if (quality.isBlank()) return@Button
-                        if (options.isSeries && selected.isEmpty()) return@Button
+                        if (quality.isBlank()) return@LiquidGlassButton
+                        if (options.isSeries && selected.isEmpty()) return@LiquidGlassButton
                         onConfirm(
                             DownloadChoice(
                                 episodes = selected.toList(),
@@ -428,22 +438,8 @@ fun UniversalDownloadDialog(
                             )
                         )
                     },
-                    enabled = !loading && quality in qualities && quality.isNotBlank() && (!options.isSeries || selected.isNotEmpty()),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CinematicRed,
-                        disabledContainerColor = Color(0xFF3F3F46)
-                    )
-                ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (options.isSeries) "Download ${selected.size} episode${if (selected.size == 1) "" else "s"}" else "Download",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                )
             }
         }
     }

@@ -85,9 +85,9 @@ fun AuthSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp),
-            colors = CardDefaults.cardColors(containerColor = AccentAmber.copy(alpha = 0.12f)),
+            colors = CardDefaults.cardColors(containerColor = ObsidianCard),
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.5f))
+            border = BorderStroke(1.dp, OutlineSubtle)
         ) {
             Row(
                 modifier = Modifier.padding(14.dp),
@@ -96,14 +96,14 @@ fun AuthSheet(
                 Icon(
                     imageVector = Icons.Filled.Warning,
                     contentDescription = "Warning",
-                    tint = AccentAmber,
+                    tint = TextSecondary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
                         text = "Third-party service warning",
-                        color = AccentAmber,
+                        color = AccentContent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -136,7 +136,7 @@ fun AuthSheet(
                 if (errorMessage.isNotEmpty()) {
                     Text(
                         text = errorMessage,
-                        color = CinematicRed,
+                        color = AccentContent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 4.dp)
@@ -146,7 +146,7 @@ fun AuthSheet(
                 if (statusMessage.isNotEmpty()) {
                     Text(
                         text = statusMessage,
-                        color = AccentAmber,
+                        color = AccentContent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 4.dp)
@@ -272,7 +272,7 @@ fun AuthSheet(
                             shape = RoundedCornerShape(12.dp),
                             enabled = !viewModel.isAuthLoading
                         ) {
-                            Text("Get OTP", color = CinematicRed, fontWeight = FontWeight.Bold)
+                            Text("Get OTP", color = AccentContent, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -369,7 +369,7 @@ fun AuthSheet(
             ) {
                 Text(
                     text = if (isRegisterMode) "Sign In" else "Sign Up",
-                    color = CinematicRed,
+                    color = AccentContent,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )

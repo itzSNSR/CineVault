@@ -39,6 +39,7 @@ import com.example.R
 import com.example.data.local.FavoriteEntity
 import com.example.data.local.HistoryEntity
 import com.example.data.model.UserProfile
+import com.example.ui.components.LiquidGlassButton
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
@@ -56,9 +57,7 @@ private const val SettingsPageDownloads = "downloads"
 private const val SettingsPageProviders = "providers"
 private const val SettingsPageCommunity = "community"
 private const val SettingsPageAbout = "about"
-
-/** Soft purple used for the category icon wells. */
-private val SettingsCategoryPurple = Color(0xFF8B5CF6)
+private const val SettingsPagePersonalization = "personalization"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,7 +112,7 @@ fun SettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
             .padding(horizontal = 16.dp, vertical = 20.dp)
     ) {
         if (viewModel.isLoggedIn || !showLoginForm) {
@@ -162,11 +161,19 @@ fun SettingsScreen(
                         onAvatarClick = {
                             if (viewModel.isLoggedIn) {
                                 photoPickerLauncher.launch("image/*")
+                            } else if (viewModel.isCastle) {
+                                Toast.makeText(context, "CASTLE keeps favourites on this device", Toast.LENGTH_SHORT).show()
                             } else {
                                 showLoginForm = true
                             }
                         },
-                        onLoginClick = { showLoginForm = true },
+                        onLoginClick = {
+                            if (viewModel.isCastle) {
+                                Toast.makeText(context, "CASTLE keeps favourites on this device", Toast.LENGTH_SHORT).show()
+                            } else {
+                                showLoginForm = true
+                            }
+                        },
                         onEditProfileClick = {
                             editNickname = user?.nickname ?: ""
                             showEditNicknameDialog = true
@@ -198,6 +205,13 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     SettingsCategoryRow(
+                        icon = Icons.Filled.Palette,
+                        title = "Personalization",
+                        description = "Theme, accent colour & layout",
+                        onClick = { currentPage = SettingsPagePersonalization }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsCategoryRow(
                         icon = Icons.Filled.Groups,
                         title = "Community",
                         description = "Watch parties & Telegram",
@@ -215,7 +229,9 @@ fun SettingsScreen(
 
                     // Sign Out Button (if logged in)
                     if (viewModel.isLoggedIn) {
-                        Button(
+                        LiquidGlassButton(
+                            text = "Sign Out",
+                            icon = Icons.Filled.ExitToApp,
                             onClick = {
                                 viewModel.logoutUser {
                                     Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
@@ -225,17 +241,11 @@ fun SettingsScreen(
                                 .fillMaxWidth(0.9f)
                                 .align(Alignment.CenterHorizontally)
                                 .height(48.dp)
-                                .testTag("logout_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(imageVector = Icons.Filled.ExitToApp, contentDescription = "Log Out")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign Out", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
+                                .testTag("logout_button")
+                        )
                     }
 
-                    Spacer(modifier = Modifier.height(80.dp))
+                    Spacer(modifier = Modifier.navigationBarsPadding().height(124.dp))
                 }
             } else {
                 Column(
@@ -268,6 +278,8 @@ fun SettingsScreen(
                             onNavigateToManageCategories = onNavigateToManageCategories
                         )
 
+                        SettingsPagePersonalization -> SettingsPersonalizationPage()
+
                         SettingsPageCommunity -> SettingsCommunityPage(
                             viewModel = viewModel,
                             onWatchTogetherClick = {
@@ -283,7 +295,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(48.dp))
+                    Spacer(modifier = Modifier.navigationBarsPadding().height(124.dp))
                 }
             }
         } else {
@@ -334,6 +346,7 @@ private fun settingsPageTitle(page: String): String = when (page) {
     SettingsPageLibrary -> "Media Library"
     SettingsPageDownloads -> "Downloads"
     SettingsPageProviders -> "Content & Providers"
+    SettingsPagePersonalization -> "Personalization"
     SettingsPageCommunity -> "Community"
     SettingsPageAbout -> "About & Updates"
     else -> "Settings"
@@ -343,6 +356,7 @@ private fun settingsPageSubtitle(page: String): String = when (page) {
     SettingsPageLibrary -> "History & watchlist"
     SettingsPageDownloads -> "Download preferences"
     SettingsPageProviders -> "Providers, region & tabs"
+    SettingsPagePersonalization -> "Interface, colours & layout"
     SettingsPageCommunity -> "Watch parties & Telegram"
     SettingsPageAbout -> "Version & updates"
     else -> ""
@@ -383,18 +397,17 @@ private fun SettingsAccountCard(
     onLoginClick: () -> Unit,
     onEditProfileClick: () -> Unit
 ) {
-    Card(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlass(radius = 18.dp, alpha = 0.50f)
             .clickable {
                 if (isLoggedIn) {
                     onEditProfileClick()
                 } else {
                     onLoginClick()
                 }
-            },
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-        shape = RoundedCornerShape(16.dp)
+            }
     ) {
         Row(
             modifier = Modifier
@@ -407,7 +420,7 @@ private fun SettingsAccountCard(
                 modifier = Modifier
                     .size(54.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF222538))
+                    .background(Appearance.palette.surfaceElevated)
                     .clickable { onAvatarClick() },
                 contentAlignment = Alignment.Center
             ) {
@@ -467,15 +480,11 @@ private fun SettingsAccountCard(
             }
 
             if (!isLoggedIn) {
-                Button(
+                LiquidGlassButton(
+                    text = "Log In",
                     onClick = onLoginClick,
-                    colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Text("Log In", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
+                    modifier = Modifier.height(38.dp)
+                )
             } else {
                 Icon(
                     imageVector = Icons.Filled.Edit,
@@ -508,13 +517,13 @@ private fun SettingsCategoryRow(
             modifier = Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(SettingsCategoryPurple.copy(alpha = 0.16f)),
+                .background(Appearance.accentContainer),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = SettingsCategoryPurple,
+                tint = Appearance.accentContent,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -560,8 +569,7 @@ private fun SettingsSubPageHeader(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
+                .liquidGlass(radius = 50.dp, alpha = 0.44f)
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center
         ) {
@@ -604,10 +612,8 @@ private fun SettingsLibraryPage(
     onNavigateToHistory: () -> Unit,
     onNavigateToWatchlist: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-        shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Watch History Row
@@ -642,7 +648,7 @@ private fun SettingsLibraryPage(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
-                                            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+                                            .background(Appearance.palette.surfaceElevated, RoundedCornerShape(6.dp))
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(
@@ -682,7 +688,7 @@ private fun SettingsLibraryPage(
                                     .width(96.dp)
                                     .height(54.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF222538))
+                                    .background(Appearance.palette.surfaceElevated)
                                     .clickable { onNavigateToHistory() }
                             ) {
                                 AsyncImage(
@@ -719,7 +725,7 @@ private fun SettingsLibraryPage(
             }
 
             HorizontalDivider(
-                color = Color.White.copy(alpha = 0.06f),
+                color = Appearance.palette.outline.copy(alpha = 0.55f),
                 thickness = 1.dp,
                 modifier = Modifier.padding(horizontal = 14.dp)
             )
@@ -760,7 +766,7 @@ private fun SettingsLibraryPage(
                                         text = "${favorites.size}",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = CinematicRed
+                                        color = AccentContent
                                     )
                                 }
                             }
@@ -797,10 +803,8 @@ private fun SettingsProvidersPage(
     onLocationClick: () -> Unit,
     onNavigateToManageCategories: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-        shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Manage Providers Row
@@ -815,7 +819,11 @@ private fun SettingsProvidersPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
                         painter = painterResource(
-                            id = if (viewModel.isAniFam) R.drawable.ic_provider_anifam else R.drawable.ic_provider_moviebox
+                            id = when {
+                                viewModel.isAniFam -> R.drawable.ic_provider_anifam
+                                viewModel.isCastle -> R.drawable.ic_provider_castle
+                                else -> R.drawable.ic_provider_moviebox
+                            }
                         ),
                         contentDescription = "Active Provider",
                         modifier = Modifier
@@ -831,7 +839,11 @@ private fun SettingsProvidersPage(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (viewModel.isAniFam) "AniFam" else "MovieBox",
+                            text = when {
+                                viewModel.isAniFam -> "AniFam"
+                                viewModel.isCastle -> "CASTLE"
+                                else -> "MovieBox"
+                            },
                             fontSize = 12.sp,
                             color = TextSecondary
                         )
@@ -846,9 +858,9 @@ private fun SettingsProvidersPage(
             }
 
             // Location selection exists for MovieBox only.
-            if (!viewModel.isAniFam) {
+            if (!viewModel.isAniFam && !viewModel.isCastle) {
                 HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.06f),
+                    color = Appearance.palette.outline.copy(alpha = 0.55f),
                     thickness = 1.dp,
                     modifier = Modifier.padding(horizontal = 14.dp)
                 )
@@ -894,7 +906,7 @@ private fun SettingsProvidersPage(
             }
 
             HorizontalDivider(
-                color = Color.White.copy(alpha = 0.06f),
+                color = Appearance.palette.outline.copy(alpha = 0.55f),
                 thickness = 1.dp,
                 modifier = Modifier.padding(horizontal = 14.dp)
             )
@@ -947,10 +959,8 @@ private fun SettingsCommunityPage(
     onWatchTogetherClick: () -> Unit,
     onTelegramClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-        shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Watch Together (W2G) is an AniFam-only feature.
@@ -994,7 +1004,7 @@ private fun SettingsCommunityPage(
                 }
 
                 HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.06f),
+                    color = Appearance.palette.outline.copy(alpha = 0.55f),
                     thickness = 1.dp,
                     modifier = Modifier.padding(horizontal = 14.dp)
                 )
@@ -1080,17 +1090,20 @@ private fun SettingsAboutPage(
                 color = TextSecondary
             )
             Text(
-                text = "MovieBox & AniFam streaming",
+                text = "MovieBox, AniFam & CASTLE streaming",
                 fontSize = 12.sp,
                 color = TextSecondary
+            )
+            Text(
+                text = "Glass shaders: AndroidLiquidGlass, liquid-glass (Apache 2.0) & PrismalAGSL (MIT)",
+                fontSize = 10.sp,
+                color = TextSecondary.copy(alpha = 0.8f)
             )
         }
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-        shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Check for Updates Row
@@ -1131,7 +1144,7 @@ private fun SettingsAboutPage(
                 if (viewModel.isCheckingUpdate) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
-                        color = CinematicRed,
+                        color = AccentContent,
                         strokeWidth = 2.dp
                     )
                 } else {
@@ -1219,15 +1232,21 @@ private fun SettingsProviderPickerDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val providers = listOf(
                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
-                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam)
+                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
+                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "CASTLE", R.drawable.ic_provider_castle)
                 )
                 providers.forEach { prov ->
                     val isSelected = viewModel.activeProvider == prov.first
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) CinematicRed.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) Appearance.accentContainer else Appearance.palette.surfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) Appearance.accentContent.copy(alpha = 0.55f) else Appearance.palette.outline,
+                                shape = RoundedCornerShape(14.dp)
+                            )
                             .clickable {
                                 viewModel.switchProvider(prov.first)
                                 onDismiss()
@@ -1258,7 +1277,7 @@ private fun SettingsProviderPickerDialog(
                                 viewModel.switchProvider(prov.first)
                                 onDismiss()
                             },
-                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
+                            colors = RadioButtonDefaults.colors(selectedColor = Appearance.accentContent)
                         )
                     }
                 }
@@ -1306,7 +1325,7 @@ private fun SettingsLocationPickerDialog(
                                 viewModel.applyCustomSandbox(reg.first, reg.second)
                                 onDismiss()
                             },
-                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
+                            colors = RadioButtonDefaults.colors(selectedColor = Appearance.accentContent)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(reg.third, color = TextPrimary, fontSize = 16.sp)
@@ -1399,7 +1418,7 @@ fun WatchTogetherHubDialog(
                                 .background(CinematicRed, CircleShape)
                                 .size(40.dp)
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Add Room Code", tint = Color.White)
+                            Icon(Icons.Filled.Add, contentDescription = "Add Room Code", tint = OnAccent)
                         }
                     }
                 }
@@ -1524,7 +1543,7 @@ fun WatchTogetherHubDialog(
                                                         text = "🔴 LIVE",
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = CinematicRed,
+                                                        color = AccentContent,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }

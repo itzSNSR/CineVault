@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.castle.CastleRepository
 import com.example.data.local.FavoriteEntity
 import com.example.data.local.HistoryEntity
 import com.example.data.local.MovieDao
@@ -69,6 +70,20 @@ class MovieRepository(
     val isAniFam: Boolean
         get() = prefs?.isAniFam == true
 
+    val isCastle: Boolean
+        get() = prefs?.isCastle == true
+
+    /** CASTLE provider cache. Kept separate from MovieBox and AniFam data. */
+    private val castleRepository: CastleRepository by lazy { CastleRepository(prefs?.context) }
+
+    /** Last CASTLE error. Only shown while the CASTLE provider is active. */
+    var castleError: String? = null
+        private set
+
+    private fun noteCastleResult() {
+        castleError = castleRepository.lastError
+    }
+
     private val detailCache = ConcurrentHashMap<String, MovieSubject>()
     private val aniFamDetailCache = ConcurrentHashMap<Int, AniFamAnimeDetail>()
     private val aniFamEpisodeMap = ConcurrentHashMap<String, Int>() // "subjectId_epNumber" -> episodeId
@@ -133,6 +148,7 @@ class MovieRepository(
 
     val providerCacheKey: String
         get() {
+            if (isCastle) return "castle"
             if (isAniFam) return "anifam"
             val iso = prefs?.localIso?.lowercase()?.ifEmpty { "in" } ?: "in"
             return "moviebox_$iso"
@@ -235,7 +251,23 @@ class MovieRepository(
     suspend fun getTrending(page: Int = 1, pageSize: Int = 20): List<MovieSubject> = withContext(Dispatchers.IO) {
         val providerKey = providerCacheKey
         val cached = if (page == 1) getCachedTrending() else emptyList()
-        if (isAniFam) {
+        if (isCastle) {
+            val list = try {
+                castleRepository.getTrending(page)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            noteCastleResult()
+            if (list.isNotEmpty()) {
+                if (page == 1) {
+                    memoryTrendingCache.clear()
+                    memoryTrendingCache.addAll(list)
+                    saveMoviesToDisk("trending_$providerKey", list)
+                }
+                return@withContext list
+            }
+            cached.ifEmpty { memoryTrendingCache.toList() }
+        } else if (isAniFam) {
             try {
                 val home = retryWithBackoff { aniFamApi.getHome() }
                 val list = (if (home.trending.isNotEmpty()) home.trending else home.spotlight).map { it.toMovieSubject() }
@@ -300,6 +332,15 @@ class MovieRepository(
     }
 
     suspend fun getDetailRec(subjectId: String): List<MovieSubject> = withContext(Dispatchers.IO) {
+        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+            val recs = try {
+                castleRepository.getRecommendations(subjectId)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            noteCastleResult()
+            return@withContext recs
+        }
         if (isAniFam) {
             val numId = parseAniFamId(subjectId)
             val cached = if (numId != null) aniFamDetailCache[numId] else null
@@ -328,6 +369,20 @@ class MovieRepository(
     suspend fun getCategorySections(categoryId: Int, page: Int = 1, pageSize: Int = 50): List<CategorySection> = withContext(Dispatchers.IO) {
         val providerKey = providerCacheKey
         val cached = if (page == 1) getCachedCategorySections(categoryId) else (memorySectionsCache[categoryId] ?: emptyList())
+        if (isCastle) {
+            val sections = try {
+                castleRepository.getCategorySections(categoryId, page)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            noteCastleResult()
+            if (sections.isNotEmpty()) {
+                memorySectionsCache[categoryId] = sections
+                if (page == 1) saveSectionsToDisk("${providerKey}_$categoryId", sections)
+                return@withContext sections
+            }
+            return@withContext cached
+        }
         if (isAniFam) {
             try {
                 if (categoryId == 0 || categoryId == 2) {
@@ -399,6 +454,22 @@ class MovieRepository(
     suspend fun getCategoryList(categoryId: Int, page: Int = 1, pageSize: Int = 50): List<MovieSubject> = withContext(Dispatchers.IO) {
         val providerKey = providerCacheKey
         val cached = if (page == 1) getCachedCategoryList(categoryId) else (memoryCategoryCache[categoryId] ?: emptyList())
+        if (isCastle) {
+            val list = try {
+                castleRepository.getCategoryList(categoryId, page)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            noteCastleResult()
+            if (list.isNotEmpty()) {
+                if (page == 1) {
+                    memoryCategoryCache[categoryId] = list
+                    saveMoviesToDisk("${providerKey}_$categoryId", list)
+                }
+                return@withContext list
+            }
+            return@withContext cached
+        }
         if (isAniFam) {
             val sections = getCategorySections(categoryId, page, pageSize)
             val allItems = sections.flatMap { it.items }
@@ -487,6 +558,20 @@ class MovieRepository(
     suspend fun getDetail(subjectId: String): MovieSubject? = withContext(Dispatchers.IO) {
         val cached = detailCache[subjectId]
         if (cached != null) return@withContext cached
+
+        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+            val detail = try {
+                castleRepository.getDetail(subjectId)
+            } catch (e: Exception) {
+                null
+            }
+            noteCastleResult()
+            if (detail != null) {
+                detailCache[subjectId] = detail
+                detailCache[detail.id] = detail
+            }
+            return@withContext detail
+        }
 
         if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext null
@@ -579,6 +664,15 @@ class MovieRepository(
     }
 
     suspend fun getEpisodes(subjectId: String, season: Int): List<Episode> = withContext(Dispatchers.IO) {
+        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+            val episodes = try {
+                castleRepository.getEpisodes(subjectId, season)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            noteCastleResult()
+            return@withContext episodes
+        }
         if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext emptyList()
             try {
@@ -629,6 +723,15 @@ class MovieRepository(
         resourceId: String? = null,
         aniFam: Boolean = isAniFamSubject(subjectId)
     ): PlayInfo = withContext(Dispatchers.IO) {
+        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+            val info = try {
+                castleRepository.getPlayInfo(subjectId, season, episode, resourceId)
+            } catch (e: Exception) {
+                PlayInfo()
+            }
+            noteCastleResult()
+            return@withContext info
+        }
         if (aniFam) {
             val numId = parseAniFamId(subjectId) ?: return@withContext PlayInfo()
             val epId = aniFamEpisodeMap["${numId}_${episode}"]
@@ -735,6 +838,15 @@ class MovieRepository(
     suspend fun searchDetailed(query: String, page: Int = 1): MovieSearchResult = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext MovieSearchResult(emptyList(), page, false, false)
+        if (isCastle) {
+            val result = try {
+                castleRepository.search(cleanQuery, page)
+            } catch (e: Exception) {
+                MovieSearchResult(emptyList(), page, false, true)
+            }
+            noteCastleResult()
+            return@withContext result
+        }
         if (isAniFam) {
             try {
                 val browse = retryWithBackoff { aniFamApi.search(cleanQuery, page) }
@@ -779,6 +891,15 @@ class MovieRepository(
     }
 
     suspend fun getSearchSuggestions(query: String? = null): List<String> = withContext(Dispatchers.IO) {
+        if (isCastle) {
+            val suggestions = try {
+                castleRepository.getSearchSuggestions(query)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            noteCastleResult()
+            return@withContext suggestions
+        }
         if (isAniFam) {
             if (query.isNullOrBlank()) {
                 return@withContext listOf(
@@ -850,6 +971,8 @@ class MovieRepository(
         memoryTrendingCache.clear()
         memoryCategoryCache.clear()
         memorySectionsCache.clear()
+        castleRepository.clearCache()
+        castleError = null
     }
 
     // ==================== AniFam Continue Watching & Progress ====================

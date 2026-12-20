@@ -18,8 +18,8 @@ android {
     applicationId = "app.cinevault.classic"
     minSdk = 24
     targetSdk = 36
-    versionCode = 19
-    versionName = "5.4"
+    versionCode = 20
+    versionName = "5.6"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")
@@ -124,6 +124,7 @@ dependencies {
   implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.10.0")
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   debugImplementation(libs.androidx.compose.ui.tooling)

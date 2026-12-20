@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
-import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -13,26 +12,30 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,8 +47,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
@@ -53,14 +61,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
-import com.example.ui.components.liquidGlass
-import com.example.ui.theme.CinematicRed
-import com.example.ui.theme.GlassHighlight
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.Appearance
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -237,6 +242,69 @@ internal fun Modifier.playerPinchZoom(
     }
 }
 
+/**
+ * Dark, high-contrast surface shared by every player gesture overlay. It stays
+ * dark in both Light and Dark themes so it remains readable over bright video,
+ * and it never paints a white rectangle.
+ */
+@Composable
+private fun PlayerHudSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(20.dp),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val minimal = Appearance.isMinimal
+    val accent = Appearance.accentOnDark
+    val surfaceModifier = if (minimal) {
+        Modifier
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.84f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+    } else {
+        // Dark frosted glass that stays dark in Light mode and over bright video.
+        Modifier
+            .shadow(
+                4.dp,
+                shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.45f),
+                spotColor = Color.Black.copy(alpha = 0.38f)
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF181922).copy(alpha = 0.80f),
+                        Color(0xFF0B0B10).copy(alpha = 0.76f)
+                    )
+                )
+            )
+            .background(
+                Brush.radialGradient(
+                    listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                    center = androidx.compose.ui.geometry.Offset(60f, 0f),
+                    radius = 220f
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.34f),
+                        accent.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape = shape
+            )
+    }
+    Box(
+        modifier = modifier.then(surfaceModifier),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
 @Composable
 fun PlayerGestureHud(
     hud: PlayerGestureHud?,
@@ -246,8 +314,8 @@ fun PlayerGestureHud(
     LaunchedEffect(hud) { if (hud != null) lastHud = hud }
     AnimatedVisibility(
         visible = hud != null,
-        enter = fadeIn(tween(120)) + scaleIn(tween(160), initialScale = 0.92f),
-        exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.94f),
+        enter = fadeIn(tween(140)) + scaleIn(tween(180), initialScale = 0.92f),
+        exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.95f),
         modifier = modifier
     ) {
         when (val value = hud ?: lastHud) {
@@ -261,11 +329,10 @@ fun PlayerGestureHud(
                 title = "Volume",
                 percent = value.percent
             )
-            is PlayerGestureHud.Seek -> {
+            is PlayerGestureHud.Seek -> PlayerHudSurface(modifier = Modifier.testTag("player_gesture_hud_seek")) {
+                val accent = Appearance.accentOnDark
                 Column(
-                    modifier = Modifier
-                        .liquidGlass(radius = 20.dp, tint = CinematicRed, alpha = 0.52f, elevation = 8.dp)
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -277,15 +344,16 @@ fun PlayerGestureHud(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = (if (value.deltaMs >= 0) "+" else "-") + formatHudTime(abs(value.deltaMs)),
-                        color = GlassHighlight,
-                        fontSize = 12.sp,
+                        color = accent,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = "of ${formatHudTime(value.durationMs)}",
-                        color = TextSecondary,
-                        fontSize = 10.sp
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -296,32 +364,105 @@ fun PlayerGestureHud(
 
 @Composable
 private fun HudLevelCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     percent: Int
 ) {
-    Row(
-        modifier = Modifier
-            .liquidGlass(radius = 22.dp, tint = CinematicRed, alpha = 0.50f, elevation = 8.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-        Column(Modifier.width(112.dp)) {
-            Row(Modifier.padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = TextSecondary, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                Text("$percent%", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-            LinearProgressIndicator(
-                progress = { (percent / 100f).coerceIn(0f, 1f) },
+    val accent = Appearance.accentOnDark
+    val safePercent = percent.coerceIn(0, 100)
+    PlayerHudSurface(modifier = Modifier.testTag("player_gesture_hud_${title.lowercase()}")) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
                 modifier = Modifier
-                    .height(4.dp)
-                    .clip(CircleShape),
-                color = CinematicRed,
-                trackColor = Color.White.copy(alpha = 0.16f),
-                drawStopIndicator = {}
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.width(132.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        title,
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "$safePercent%",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.End
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.24f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth((safePercent / 100f).coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(accent)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Double-tap feedback badge for rewind, forward and play/pause. Uses the same
+ * dark high-contrast surface as the brightness and volume HUD.
+ */
+@Composable
+fun PlayerTapBadge(
+    icon: ImageVector,
+    text: String?,
+    modifier: Modifier = Modifier,
+    circular: Boolean = false
+) {
+    val shape: Shape = if (circular) CircleShape else RoundedCornerShape(18.dp)
+    val accent = Appearance.accentOnDark
+    PlayerHudSurface(modifier = modifier, shape = shape) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = if (circular) 20.dp else 18.dp,
+                vertical = if (circular) 16.dp else 13.dp
+            ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                icon,
+                contentDescription = text,
+                tint = accent,
+                modifier = Modifier.size(if (circular) 34.dp else 30.dp)
             )
+            if (!text.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = text,
+                    color = Color.White,
+                    fontSize = if (circular) 10.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = if (circular) 1.sp else 0.sp
+                )
+            }
         }
     }
 }
@@ -337,6 +478,9 @@ fun SeekLockButton(
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 560f),
         label = "seek-lock-scale"
     )
+    val accent = Appearance.accent
+    val onAccent = Appearance.onAccentColor(accent)
+    val shape = CircleShape
     Box(
         modifier = modifier
             .size(38.dp)
@@ -344,13 +488,9 @@ fun SeekLockButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .liquidGlass(
-                radius = 19.dp,
-                tint = if (locked) CinematicRed else Color.Black,
-                alpha = if (locked) 0.55f else 0.32f,
-                elevation = 4.dp
-            )
-            .clip(CircleShape)
+            .clip(shape)
+            .background(if (locked) accent else Color.Black.copy(alpha = 0.62f))
+            .border(1.dp, if (locked) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.28f), shape)
             .clickable(role = Role.Button, onClick = onToggle)
             .testTag("seek_lock_button"),
         contentAlignment = Alignment.Center
@@ -358,7 +498,7 @@ fun SeekLockButton(
         Icon(
             imageVector = if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
             contentDescription = if (locked) "Unlock seeking" else "Lock seeking",
-            tint = if (locked) Color.White else GlassHighlight,
+            tint = if (locked) onAccent else Color.White,
             modifier = Modifier.size(18.dp)
         )
     }

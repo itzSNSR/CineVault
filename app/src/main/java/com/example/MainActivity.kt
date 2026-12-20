@@ -17,6 +17,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.ui.theme.Appearance.load(applicationContext)
         
         try {
             com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)

@@ -46,6 +46,8 @@ import com.example.ui.components.LiquidDots
 import com.example.ui.components.LiquidFilterChip
 import com.example.ui.components.LiquidGlassButton
 import com.example.ui.components.MovieGridItem
+import com.example.ui.glass.cineBackdropLayer
+import com.example.ui.glass.rememberCineLayerBackdrop
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
 import kotlinx.coroutines.Dispatchers
@@ -121,14 +123,16 @@ fun HomeScreen(viewModel: MovieViewModel) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianDark)
+                .cineVaultScreenBackground()
         ) {
             // Hero Slider/Banner Section (Auto-cycling Carousel)
             if (bannerMovies.isNotEmpty()) {
                 item {
                     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { bannerMovies.size })
 
-                    LaunchedEffect(pagerState, bannerMovies) {
+                    val heroAnimationsOn = Appearance.animationsEnabled
+                    LaunchedEffect(pagerState, bannerMovies, heroAnimationsOn) {
+                        if (!heroAnimationsOn) return@LaunchedEffect
                         while (bannerMovies.isNotEmpty()) {
                             kotlinx.coroutines.delay(4000)
                             val nextPage = (pagerState.currentPage + 1) % bannerMovies.size
@@ -143,13 +147,14 @@ fun HomeScreen(viewModel: MovieViewModel) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(264.dp)
+                            .height(if (Appearance.isMinimal) 220.dp else 264.dp)
                     ) {
                         androidx.compose.foundation.pager.HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
                             val heroMovie = bannerMovies[page]
+                            val heroBackdrop = rememberCineLayerBackdrop()
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -167,32 +172,38 @@ fun HomeScreen(viewModel: MovieViewModel) {
                                         ?: androidx.compose.ui.graphics.painter.ColorPainter(heroAmbient)
                                 }
 
-                                AsyncImage(
-                                    model = coil.request.ImageRequest.Builder(LocalContext.current)
-                                        .data(optimalHeroUrl)
-                                        .precision(coil.size.Precision.EXACT)
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = heroMovie.name,
-                                    placeholder = heroPlaceholder,
-                                    error = heroPlaceholder,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(
-                                                    Color.Transparent,
-                                                    Color.Transparent,
-                                                    ObsidianDark.copy(alpha = 0.5f),
-                                                    ObsidianDark
+                                        .cineBackdropLayer(heroBackdrop)
+                                ) {
+                                    AsyncImage(
+                                        model = coil.request.ImageRequest.Builder(LocalContext.current)
+                                            .data(optimalHeroUrl)
+                                            .precision(coil.size.Precision.EXACT)
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = heroMovie.name,
+                                        placeholder = heroPlaceholder,
+                                        error = heroPlaceholder,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color.Transparent,
+                                                        Color.Transparent,
+                                                        ObsidianDark.copy(alpha = 0.5f),
+                                                        ObsidianDark
+                                                    )
                                                 )
                                             )
-                                        )
-                                )
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
@@ -207,7 +218,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                                             text = "TRENDING",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = OnAccent
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(5.dp))
@@ -233,7 +244,8 @@ fun HomeScreen(viewModel: MovieViewModel) {
                                         LiquidGlassButton(
                                             text = "Details & Play",
                                             onClick = { viewModel.selectSubject(heroMovie) },
-                                            icon = Icons.Filled.PlayArrow
+                                            icon = Icons.Filled.PlayArrow,
+                                            backdrop = heroBackdrop
                                         )
                                     }
                                 }
@@ -246,7 +258,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
             item { ContinueWatching(viewModel) }
 
             // 2. OTT Platform Icons row (Visible ONLY in MovieBox provider)
-            if (!viewModel.isAniFam) {
+            if (!viewModel.isAniFam && !viewModel.isCastle) {
                 item {
                     OttPlatformRow(
                         platforms = TmdbOttService.allPlatforms,
@@ -295,7 +307,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = if (index == 0) 2.dp else 14.dp)
+                                .padding(top = if (index == 0) 2.dp else if (Appearance.isMinimal) 8.dp else 14.dp)
                         ) {
                             val showSectionTitle = index > 0
                             if (showSectionTitle) {
@@ -393,27 +405,27 @@ fun HomeScreen(viewModel: MovieViewModel) {
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Unable to load feed",
+                                text = if (viewModel.isCastle) "CASTLE has nothing to show" else "Unable to load feed",
                                 color = TextPrimary,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Check network or switch provider in Settings",
+                                text = if (viewModel.isCastle) {
+                                    viewModel.feedError ?: "No content is available in this category"
+                                } else {
+                                    "Check network or switch provider in Settings"
+                                },
                                 color = TextSecondary,
                                 fontSize = 13.sp
                             )
                             Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = { viewModel.loadDashboardContent() },
-                                colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = "Retry", modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Retry", fontWeight = FontWeight.Bold)
-                            }
+                            LiquidGlassButton(
+                                text = "Retry",
+                                icon = Icons.Filled.Refresh,
+                                onClick = { viewModel.loadDashboardContent() }
+                            )
                         }
                     }
                 }
@@ -529,7 +541,7 @@ fun AllCatalogScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
     ) {
         // Top Header
         Row(
@@ -558,7 +570,7 @@ fun AllCatalogScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
-                    color = CinematicRed,
+                    color = AccentContent,
                     strokeWidth = 2.dp
                 )
             }
@@ -580,7 +592,7 @@ fun AllCatalogScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(if (Appearance.posterLayout == PosterLayout.COMPACT) 4 else 3),
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 80.dp),
                 horizontalArrangement = Arrangement.spacedBy(com.example.ui.theme.GlassSpacing),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

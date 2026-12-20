@@ -62,8 +62,15 @@ import com.example.ui.components.BufferingMorphIndicator
 import com.example.ui.components.CineVaultMorphLoader
 import com.example.ui.components.CineVaultWordmark
 import com.example.ui.components.LiquidDots
+import com.example.ui.components.LiquidGlassButton
+import com.example.ui.components.LiquidGlassSecondaryButton
+import com.example.ui.components.LiquidGlassSurfaceButton
 import com.example.ui.components.EpisodeSearchField
 import com.example.ui.components.liquidGlass
+import com.example.ui.glass.CineBackdrop
+import com.example.ui.glass.LocalGlassBackdrop
+import com.example.ui.glass.cineBackdropLayer
+import com.example.ui.glass.rememberCineLayerBackdrop
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.util.EpisodeSearch
@@ -178,6 +185,11 @@ internal val homeProviderChips: List<ProviderChip> = listOf(
         id = com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM,
         label = "AniFam",
         iconRes = R.drawable.ic_provider_anifam
+    ),
+    ProviderChip(
+        id = com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE,
+        label = "CASTLE",
+        iconRes = R.drawable.ic_provider_castle
     )
 )
 
@@ -191,22 +203,26 @@ internal val homeProviderChips: List<ProviderChip> = listOf(
  * in-flight dashboard response and reloads the Home feed immediately.
  */
 @Composable
-internal fun ProviderSwitchCapsule(viewModel: com.example.ui.viewmodel.MovieViewModel) {
+internal fun ProviderSwitchCapsule(
+    viewModel: com.example.ui.viewmodel.MovieViewModel,
+    backdrop: CineBackdrop = LocalGlassBackdrop.current
+) {
     var expanded by remember { mutableStateOf(false) }
     val active = homeProviderChips.firstOrNull { it.id == viewModel.activeProvider }
         ?: homeProviderChips.first()
 
     Box {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .liquidGlass(radius = 50.dp, alpha = 0.52f)
-                .clickable(
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                    indication = null
-                ) { expanded = true }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        LiquidGlassSurfaceButton(
+            onClick = { expanded = true },
+            backdrop = backdrop,
+            shape = CircleShape,
+            tint = Color.Unspecified,
+            horizontalPadding = 12.dp,
+            verticalPadding = 7.dp,
+            blurRadius = 3.dp,
+            magnification = 0.08f,
+            refractionHeight = 10.dp,
+            refractionAmount = 14.dp
         ) {
             Image(
                 painter = painterResource(active.iconRes),
@@ -237,10 +253,10 @@ internal fun ProviderSwitchCapsule(viewModel: com.example.ui.viewmodel.MovieView
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(14.dp),
-            containerColor = ObsidianCard.copy(alpha = 0.98f),
+            shape = RoundedCornerShape(16.dp),
+            containerColor = Appearance.palette.surface.copy(alpha = 0.94f),
             tonalElevation = 0.dp,
-            shadowElevation = 10.dp
+            shadowElevation = 6.dp
         ) {
             homeProviderChips.forEach { chip ->
                 val selected = chip.id == viewModel.activeProvider
@@ -541,7 +557,7 @@ fun LockoutScreen(viewModel: MovieViewModel) {
                         text = "STUDIO EMULATOR MODE ACTIVE",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AccentAmber,
+                        color = AccentContent,
                         letterSpacing = 1.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -595,7 +611,7 @@ fun LockoutScreen(viewModel: MovieViewModel) {
                             modifier = Modifier.fillMaxWidth().testTag("password_input")
                         )
                         if (loginError) {
-                            Text("Invalid security key. Hint: 'or666'", color = CinematicRed, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                            Text("Invalid security key. Hint: 'or666'", color = AccentContent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
                 },
@@ -652,7 +668,7 @@ fun PrivacyWarningDialog(onDismiss: () -> Unit) {
                 Icon(
                     imageVector = Icons.Filled.Warning,
                     contentDescription = "Warning",
-                    tint = AccentAmber,
+                    tint = AccentContent,
                     modifier = Modifier.size(44.dp)
                 )
 
@@ -777,7 +793,7 @@ fun TelegramJoinDialog(
                         .height(48.dp)
                         .background(
                             brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                colors = listOf(Color(0xFF7C3AED), Color(0xFFE130CF))
+                                colors = listOf(CinematicRed, CrimsonRed)
                             ),
                             shape = RoundedCornerShape(12.dp)
                         ),
@@ -840,7 +856,7 @@ fun ForceUpdateFullScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -872,7 +888,7 @@ fun ForceUpdateFullScreen(
                 text = "Version ${updateInfo.latestVersionName} is now available",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = CinematicRed
+                color = AccentContent
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -912,7 +928,7 @@ fun ForceUpdateFullScreen(
                             .fillMaxWidth()
                             .height(8.dp)
                             .clip(RoundedCornerShape(4.dp)),
-                        color = CinematicRed,
+                        color = AccentContent,
                         trackColor = Color(0xFF333338)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -953,28 +969,14 @@ fun ForceUpdateFullScreen(
                     }
                 }
             } else {
-                Button(
+                LiquidGlassButton(
+                    text = if (isDownloadFailed) "Retry Update" else "Update Now",
+                    icon = if (isDownloadFailed) Icons.Filled.Refresh else Icons.Filled.Download,
                     onClick = onUpdateClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
-                ) {
-                    Icon(
-                        imageVector = if (isDownloadFailed) Icons.Filled.Refresh else Icons.Filled.Download,
-                        contentDescription = if (isDownloadFailed) "Retry" else "Download",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isDownloadFailed) "Retry Update" else "Update Now",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                        .height(50.dp)
+                )
 
                 if (isDownloadFailed) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -989,28 +991,14 @@ fun ForceUpdateFullScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                OutlinedButton(
+                LiquidGlassSecondaryButton(
+                    text = "Watch Offline Downloads",
+                    icon = Icons.Filled.DownloadDone,
                     onClick = onGoToDownloads,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFF3A3B40))
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DownloadDone,
-                        contentDescription = "Offline Downloads",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Watch Offline Downloads",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                        .height(48.dp)
+                )
             }
         }
     }
@@ -1081,7 +1069,7 @@ fun AppUpdateDialog(
 
                 Text(
                     text = "Version ${updateInfo.latestVersionName}",
-                    color = CinematicRed,
+                    color = AccentContent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1125,7 +1113,7 @@ fun AppUpdateDialog(
                                 .fillMaxWidth()
                                 .height(8.dp)
                                 .clip(RoundedCornerShape(4.dp)),
-                            color = CinematicRed,
+                            color = AccentContent,
                             trackColor = Color(0xFF333338)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1243,6 +1231,7 @@ fun MainContent(viewModel: MovieViewModel) {
             "manage_categories" -> "settings"
             "history", "watchlist" -> parentTab
             "settings", "ott_search" -> "library"
+            "livetv" -> parentTab
             else -> "home"
         }
     }
@@ -1270,33 +1259,31 @@ fun MainContent(viewModel: MovieViewModel) {
         }
     }
 
+    val contentBackdrop = rememberCineLayerBackdrop()
+    val screenBgBackdrop = rememberCineLayerBackdrop()
+    val showBottomNav = viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying
+    val showHomeTopBar = activeTab == "home" && viewModel.selectedSubject == null && viewModel.playInfo == null && viewModel.playingDownloadedFile == null
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            bottomBar = {
-                if (viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying) {
-                    CapsuleNavigation(activeTab, isForceUpdateActive) { replayTerm = ""; activeTab = it }
-                }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(if (viewModel.isLiveTvPlaying) PaddingValues(0.dp) else innerPadding)
-            ) {
-                Column(Modifier.fillMaxSize()) {
-                    if (activeTab == "home" && viewModel.selectedSubject == null && viewModel.playInfo == null) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CineVaultWordmark(fontSize = 27.sp)
-                            Spacer(Modifier.weight(1f))
-                            ProviderSwitchCapsule(viewModel)
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
+        // Non-recursive static background layer for buttons/chips inside tabs.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .cineBackdropLayer(screenBgBackdrop)
+                .cineVaultScreenBackground()
+        )
+
+        // Full-bleed content layer recorded for the floating bottom glass capsule and provider selector.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .cineBackdropLayer(contentBackdrop)
+                .then(
+                    if (viewModel.isLiveTvPlaying || activeTab == "home") Modifier
+                    else Modifier.statusBarsPadding()
+                )
+        ) {
+            CompositionLocalProvider(LocalGlassBackdrop provides screenBgBackdrop) {
                 holder.SaveableStateProvider(activeTab) {
                     when (activeTab) {
                         "home" -> HomeScreen(viewModel)
@@ -1330,14 +1317,57 @@ fun MainContent(viewModel: MovieViewModel) {
                             viewModel,
                             onBack = { back() }
                         )
-                                                "history" -> HistoryScreen(
+                        "history" -> HistoryScreen(
                             viewModel,
                             onBack = { back() }
                         )
                     }
                 }
-                    }
+            }
+        }
+
+        // Floating Home wordmark + native glass provider selector over the live hero artwork.
+        if (showHomeTopBar) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Appearance.palette.background.copy(alpha = if (Appearance.isMinimal) 0.96f else 0.72f),
+                                Appearance.palette.background.copy(alpha = if (Appearance.isMinimal) 0.0f else 0.28f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CineVaultWordmark(fontSize = 27.sp)
+                    Spacer(Modifier.weight(1f))
+                    ProviderSwitchCapsule(viewModel, backdrop = contentBackdrop)
                 }
+            }
+        }
+
+        // Floating bottom glass capsule overlay (no rectangular bar background behind it).
+        if (showBottomNav) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+            ) {
+                CapsuleNavigation(
+                    active = activeTab,
+                    restricted = isForceUpdateActive,
+                    backdrop = contentBackdrop,
+                    navigate = { replayTerm = ""; activeTab = it }
+                )
             }
         }
 
@@ -1490,6 +1520,11 @@ fun MainContent(viewModel: MovieViewModel) {
 fun Modifier.shimmerEffect(): Modifier = composed {
     var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val transition = rememberInfiniteTransition(label = "shimmer")
+    val shimmerColors = listOf(
+        Appearance.palette.surfaceElevated,
+        Appearance.palette.outline.copy(alpha = 0.75f),
+        Appearance.palette.surfaceElevated
+    )
     val startOffsetX by transition.animateFloat(
         initialValue = -2 * size.width.toFloat(),
         targetValue = 2 * size.width.toFloat(),
@@ -1502,11 +1537,7 @@ fun Modifier.shimmerEffect(): Modifier = composed {
 
     background(
         brush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF1E1E22),
-                Color(0xFF2E2E32),
-                Color(0xFF1E1E22),
-            ),
+            colors = shimmerColors,
             start = Offset(startOffsetX, 0f),
             end = Offset(startOffsetX + size.width.toFloat(), size.height.toFloat())
         )
@@ -1520,7 +1551,7 @@ fun DashboardShimmerScreen() {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
     ) {
         // Shimmer Hero Banner Placeholder
         item {
@@ -1731,12 +1762,43 @@ fun MovieGridItem(
     }
 }
 
+/**
+ * Maps the selected CASTLE / AniFam / MovieBox audio resource to an ISO audio
+ * language code so ExoPlayer prefers the matching track. CASTLE exposes its
+ * languages by name and numeric language id (for example Malayalam = 1039).
+ */
+private fun playerAudioLanguageCode(viewModel: MovieViewModel): String? {
+    val resource = viewModel.selectedResource
+    if (resource == null) return if (viewModel.isAniFam) "ja" else null
+    val key = (resource.name + " " + resource.resourceId).lowercase(java.util.Locale.ROOT)
+    return when {
+        key.contains("hindi") || key.contains("1018") || key.contains("हिन्दी") || key.contains("हिंदी") -> "hi"
+        key.contains("english") || key.contains("1003") -> "en"
+        key.contains("tamil") || key.contains("1033") || key.contains("தமிழ்") -> "ta"
+        key.contains("telugu") || key.contains("1037") || key.contains("తెలుగు") -> "te"
+        key.contains("malayalam") || key.contains("1039") || key.contains("മലയാളം") -> "ml"
+        key.contains("kannada") || key.contains("1035") || key.contains("ಕನ್ನಡ") -> "kn"
+        key.contains("marathi") || key.contains("1038") -> "mr"
+        key.contains("punjabi") || key.contains("1063") -> "pa"
+        key.contains("bengali") || key.contains("1041") -> "bn"
+        key.contains("japanese") || key.contains("1004") || key.contains("日本語") -> "ja"
+        key.contains("korean") || key.contains("1005") -> "ko"
+        key.contains("chinese") || key.contains("1002") -> "zh"
+        viewModel.isAniFam && key.contains("dub") -> "en"
+        viewModel.isAniFam && key.contains("sub") -> "ja"
+        key.contains("dub") -> "en"
+        key.contains("sub") -> "ja"
+        else -> SubtitlePreference.languageTag(resource.name)
+    }
+}
+
 @Composable
 fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val results by viewModel.searchResults.collectAsState()
     var searchInput by rememberSaveable(initialQuery, viewModel.activeProvider) { mutableStateOf(initialQuery.ifBlank { viewModel.searchQuery }) }
     var isSearchSubmitted by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.isNotBlank()) }
+    var resultFilter by rememberSaveable { mutableStateOf("All") }
     LaunchedEffect(initialQuery) { if (initialQuery.isNotBlank()) viewModel.searchMovies(initialQuery, true) }
     val searchListState = rememberLazyListState()
 
@@ -1768,7 +1830,7 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
             .padding(16.dp)
     ) {
         OutlinedTextField(
@@ -1816,18 +1878,33 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                 unfocusedTextColor = TextPrimary,
                 focusedContainerColor = Color.Transparent,
                 unfocusedContainerColor = Color.Transparent,
-                focusedBorderColor = CinematicRed,
+                focusedBorderColor = AccentContent.copy(alpha = 0.75f),
                 unfocusedBorderColor = Color.Transparent
             ),
             shape = RoundedCornerShape(28.dp),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(28.dp, tint = ObsidianCard, alpha = 0.30f)
+                .liquidGlass(28.dp, alpha = 0.44f)
                 .testTag("search_text_input")
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (isSearchSubmitted && results.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            ) {
+                listOf("All", "Movies", "Series").forEach { filter ->
+                    com.example.ui.components.LiquidFilterChip(
+                        selected = resultFilter == filter,
+                        onClick = { resultFilter = filter },
+                        label = filter
+                    )
+                }
+            }
+        }
 
         if (searchInput.isBlank()) RecentSearches(viewModel, viewModel.activeProvider) {
             searchInput = it
@@ -1843,6 +1920,7 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
             }
         } else if (!isSearchSubmitted || searchInput.isEmpty()) {
             LazyColumn(
+                contentPadding = PaddingValues(bottom = 118.dp),
                 verticalArrangement = Arrangement.spacedBy(GlassSpacing),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -1915,6 +1993,12 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                         Text("Search is unavailable right now", color = TextSecondary, fontSize = 15.sp)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text("Check your connection and try again", color = TextSecondary, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        LiquidGlassButton(
+                            text = "Retry",
+                            icon = Icons.Filled.Refresh,
+                            onClick = { viewModel.searchMovies(searchInput, immediate = true) }
+                        )
                     } else {
                         Icon(Icons.Filled.SearchOff, contentDescription = "No Results", tint = TextSecondary, modifier = Modifier.size(64.dp))
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1923,12 +2007,18 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                 }
             }
         } else {
+            val filteredResults = when (resultFilter) {
+                "Movies" -> results.filter { !it.isTvShow }
+                "Series" -> results.filter { it.isTvShow }
+                else -> results
+            }
             LazyColumn(
                 state = searchListState,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 118.dp),
+                verticalArrangement = Arrangement.spacedBy(if (Appearance.isMinimal) 8.dp else 12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(results) { movie ->
+                items(filteredResults) { movie ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1962,7 +2052,7 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (!movie.rating.isNullOrBlank() && movie.rating != "Not available") {
-                                    Icon(Icons.Filled.Star, contentDescription = "Rating", tint = AccentAmber, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Filled.Star, contentDescription = "Rating", tint = AccentContent, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(movie.rating, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                                     Spacer(modifier = Modifier.width(12.dp))
@@ -1972,8 +2062,9 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
-                                            .background(Color.White.copy(alpha = 0.15f), RoundedCornerShape(3.dp))
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Appearance.palette.surfaceElevated)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
                                     ) {
                                         Text("TV", fontSize = 10.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
                                     }
@@ -2015,7 +2106,7 @@ fun WatchlistScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
             .padding(16.dp)
     ) {
         Row(
@@ -2109,9 +2200,9 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
     val history by viewModel.historyList.collectAsState()
     var expandedSubjectId by remember { mutableStateOf<String?>(null) }
 
-    val groupedHistory = remember(history, viewModel.isAniFam) {
-        history.groupBy { 
-            if (viewModel.isAniFam) it.subjectId.removePrefix("anifam_") else it.subjectId 
+    val groupedHistory = remember(history, viewModel.activeProvider) {
+        history.groupBy {
+            it.subjectId.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
         }.map { entry ->
             entry.value.first() to entry.value
         }
@@ -2124,7 +2215,7 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
             .padding(16.dp)
     ) {
         Row(
@@ -2151,7 +2242,7 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(groupedHistory) { (item, episodesList) ->
-                    val groupKey = if (viewModel.isAniFam) item.subjectId.removePrefix("anifam_") else item.subjectId
+                    val groupKey = item.subjectId.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
                     val isExpanded = expandedSubjectId == groupKey
 
                     Column(
@@ -2188,7 +2279,7 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
                                     Text(
                                         text = "${episodesList.size} episodes watched • Tap to view",
                                         fontSize = 13.sp,
-                                        color = AccentAmber,
+                                        color = AccentContent,
                                         fontWeight = FontWeight.Medium
                                     )
                                 } else {
@@ -2202,7 +2293,7 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
                                             .fillMaxWidth()
                                             .height(4.dp)
                                             .clip(RoundedCornerShape(2.dp)),
-                                        color = CinematicRed,
+                                        color = AccentContent,
                                         trackColor = Color.Gray.copy(alpha = 0.3f)
                                     )
                                 }
@@ -2237,7 +2328,7 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("Season ${epItem.season} Ep ${epItem.episode}", fontSize = 13.sp, color = AccentAmber, fontWeight = FontWeight.Bold)
+                                            Text("Season ${epItem.season} Ep ${epItem.episode}", fontSize = 13.sp, color = AccentContent, fontWeight = FontWeight.Bold)
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(formattedProgress, fontSize = 11.sp, color = TextSecondary)
                                             Spacer(modifier = Modifier.height(4.dp))
@@ -2247,7 +2338,7 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
                                                     .fillMaxWidth()
                                                     .height(3.dp)
                                                     .clip(RoundedCornerShape(1.dp)),
-                                                color = CinematicRed,
+                                                color = AccentContent,
                                                 trackColor = Color.Gray.copy(alpha = 0.3f)
                                             )
                                         }
@@ -2275,11 +2366,11 @@ fun LabScreen(viewModel: MovieViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(Icons.Filled.Science, contentDescription = "Laboratory", tint = AccentAmber, modifier = Modifier.size(56.dp))
+        Icon(Icons.Filled.Science, contentDescription = "Laboratory", tint = AccentContent, modifier = Modifier.size(56.dp))
         Spacer(modifier = Modifier.height(8.dp))
         Text("BFF Laboratory Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
         Text("Sandbox & geofencing simulator config", fontSize = 13.sp, color = TextSecondary)
@@ -2374,7 +2465,7 @@ fun LabScreen(viewModel: MovieViewModel) {
                         colors = ButtonDefaults.buttonColors(containerColor = Color.Gray.copy(alpha = 0.2f)),
                         modifier = Modifier.weight(1.2f)
                     ) {
-                        Text("Local Server", color = AccentAmber, fontSize = 12.sp)
+                        Text("Local Server", color = AccentContent, fontSize = 12.sp)
                     }
 
                     Button(
@@ -2410,7 +2501,7 @@ fun LabScreen(viewModel: MovieViewModel) {
             colors = ButtonDefaults.buttonColors(containerColor = Color.Gray.copy(alpha = 0.2f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Re-Lock Sandbox & Exit Lab", color = CinematicRed, fontWeight = FontWeight.Bold)
+            Text("Re-Lock Sandbox & Exit Lab", color = AccentContent, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -2726,15 +2817,19 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val inParty = remember(entry) { viewModel.activeW2GRoom != null }
     val subtitleUrl = viewModel.selectedSubtitle?.url
 
-    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam) {
+    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam, viewModel.isCastle) {
         val map = mutableMapOf<String, String>()
-        map["User-Agent"] = if (viewModel.isAniFam) "okhttp/4.12.0" else "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
+        map["User-Agent"] = when {
+            viewModel.isCastle || rawUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
+            viewModel.isAniFam -> "okhttp/4.12.0"
+            else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
+        }
         if (viewModel.isAniFam || rawUrl.contains("dramahot.top") || rawUrl.contains("zokoanime") || rawUrl.contains("hakunaymatata")) {
             map["Referer"] = "https://zokoanime.video/"
             map["Origin"] = "https://zokoanime.video"
         }
         if (selectedCookie.isNotEmpty()) {
-            if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin="))) {
+            if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
                 selectedCookie.split(";").forEach { pair ->
                     val parts = pair.split("=", limit = 2)
                     if (parts.size == 2) map[parts[0].trim()] = parts[1].trim()
@@ -3189,7 +3284,13 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     LaunchedEffect(exoPlayer, entry.id, streamUrl, selectedCookie, reloadTick) {
         if (streamUrl.isNotEmpty()) {
             val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                .setUserAgent(if (viewModel.isAniFam) "okhttp/4.12.0" else "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)")
+                .setUserAgent(
+                    when {
+                        viewModel.isCastle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
+                        viewModel.isAniFam -> "okhttp/4.12.0"
+                        else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
+                    }
+                )
                 .setAllowCrossProtocolRedirects(true)
             
             val requestHeaders = mutableMapOf<String, String>()
@@ -3198,12 +3299,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 requestHeaders["Origin"] = "https://zokoanime.video"
             }
             if (selectedCookie.isNotEmpty()) {
-                if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin="))) {
+                if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
                     selectedCookie.split(";").forEach { pair ->
                         val parts = pair.split("=", limit = 2)
                         if (parts.size == 2) {
                             requestHeaders[parts[0].trim()] = parts[1].trim()
                         }
+                    }
+                    requestHeaders["User-Agent"]?.let { ua ->
+                        httpDataSourceFactory.setUserAgent(ua)
                     }
                 } else {
                     requestHeaders["Cookie"] = selectedCookie
@@ -3220,10 +3324,51 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 .setCacheKeyFactory { "${entry.id}|${it.uri}" }
                 .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
+            // CASTLE preview playlists are expanded in memory. Serve those
+            // expanded bytes to ExoPlayer without rewriting the stream URL.
+            val effectiveDataSourceFactory: androidx.media3.datasource.DataSource.Factory = if (viewModel.isCastle) {
+                androidx.media3.datasource.DataSource.Factory {
+                    val upstream = cacheDataSourceFactory.createDataSource()
+                    object : androidx.media3.datasource.DataSource {
+                        private var activeSource: androidx.media3.datasource.DataSource = upstream
+
+                        override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+                            upstream.addTransferListener(transferListener)
+                        }
+
+                        override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+                            val uriStr = dataSpec.uri.toString()
+                            val isPlaylist = uriStr == streamUrl || uriStr.contains(".m3u8") || uriStr.contains("index_preview")
+                            val matchedBytes = if (isPlaylist) {
+                                com.example.data.castle.CastleNetworkClient.getInMemoryPlaylist(uriStr)
+                                    ?: com.example.data.castle.CastleNetworkClient.getInMemoryPlaylist(streamUrl)
+                            } else null
+                            activeSource = if (matchedBytes != null) {
+                                androidx.media3.datasource.ByteArrayDataSource(matchedBytes)
+                            } else {
+                                upstream
+                            }
+                            return activeSource.open(dataSpec)
+                        }
+
+                        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                            activeSource.read(buffer, offset, length)
+
+                        override fun getUri(): android.net.Uri? = activeSource.uri
+
+                        override fun getResponseHeaders(): Map<String, List<String>> = activeSource.responseHeaders
+
+                        override fun close() {
+                            activeSource.close()
+                        }
+                    }
+                }
+            } else cacheDataSourceFactory
+
             val mediaItemBuilder = MediaItem.Builder().setMediaId(entry.id).setUri(Uri.parse(streamUrl))
 
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
-                cacheDataSourceFactory,
+                effectiveDataSourceFactory,
                 androidx.media3.extractor.DefaultExtractorsFactory()
             )
             val mediaSource = mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
@@ -3450,7 +3595,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     // Dynamic resolution constraint selector
-    LaunchedEffect(exoPlayer, selectedStream) {
+    var audioParamsKey by remember(exoPlayer) { mutableStateOf<String?>(null) }
+    LaunchedEffect(exoPlayer, entry.id, selectedStream) {
         val q = selectedStream?.quality ?: "Auto"
         val (maxWidth, maxHeight) = when {
             q.contains("4k", ignoreCase = true) || q.contains("2160") -> Pair(3840, 2160)
@@ -3465,15 +3611,12 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         try {
             val builder = exoPlayer.trackSelectionParameters.buildUpon()
             builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
-            if (viewModel.isAniFam) {
-                val isDub = viewModel.selectedResource?.resourceId?.lowercase()?.contains("dub") == true ||
-                            viewModel.selectedResource?.name?.lowercase()?.contains("dub") == true
-                if (isDub) {
-                    builder.setPreferredAudioLanguage("en")
-                } else {
-                    builder.setPreferredAudioLanguage("ja")
-                }
+            val keyNow = "${entry.id}|${viewModel.selectedResource?.resourceId.orEmpty()}"
+            if (audioParamsKey != keyNow) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                audioParamsKey = keyNow
             }
+            builder.setPreferredAudioLanguage(playerAudioLanguageCode(viewModel))
             if (q == "Auto") {
                 builder.clearVideoSizeConstraints()
                 builder.setForceHighestSupportedBitrate(false)
@@ -3489,22 +3632,21 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    // Dynamic audio track preference sync for AniFam
-    LaunchedEffect(viewModel.selectedResource) {
-        if (viewModel.isAniFam) {
-            try {
-                val isDub = viewModel.selectedResource?.resourceId?.lowercase()?.contains("dub") == true ||
-                            viewModel.selectedResource?.name?.lowercase()?.contains("dub") == true
-                val builder = exoPlayer.trackSelectionParameters.buildUpon()
-                builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
-                if (isDub) {
-                    builder.setPreferredAudioLanguage("en")
-                } else {
-                    builder.setPreferredAudioLanguage("ja")
-                }
-                exoPlayer.trackSelectionParameters = builder.build()
-            } catch (_: Exception) {}
-        }
+    // Dynamic audio track preference sync for every provider (CASTLE, AniFam, MovieBox).
+    // Clears sticky manual overrides when switching episodes or audio resources so the
+    // newly chosen language actually takes effect instead of keeping an older track.
+    LaunchedEffect(exoPlayer, entry.id, viewModel.selectedResource) {
+        try {
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
+            val keyNow = "${entry.id}|${viewModel.selectedResource?.resourceId.orEmpty()}"
+            if (audioParamsKey != keyNow) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                audioParamsKey = keyNow
+            }
+            builder.setPreferredAudioLanguage(playerAudioLanguageCode(viewModel))
+            exoPlayer.trackSelectionParameters = builder.build()
+        } catch (_: Exception) {}
     }
 
     // Listen to player progress ticking
@@ -3802,90 +3944,39 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         when (doubleTapActionSide) {
-                            "left" -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(0.38f)
-                                        .align(Alignment.CenterStart)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(Color.White.copy(alpha = 0.22f), Color.Transparent)
-                                            )
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(
-                                            Icons.Filled.FastRewind,
-                                            contentDescription = "Rewind",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(46.dp)
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = doubleTapActionText ?: "-5s",
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
+                            "left" -> Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(0.38f)
+                                    .align(Alignment.CenterStart),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PlayerTapBadge(
+                                    icon = Icons.Filled.FastRewind,
+                                    text = doubleTapActionText ?: "-5s"
+                                )
                             }
-                            "right" -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(0.38f)
-                                        .align(Alignment.CenterEnd)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(Color.Transparent, Color.White.copy(alpha = 0.22f))
-                                            )
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(
-                                            Icons.Filled.FastForward,
-                                            contentDescription = "Forward 10s",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(46.dp)
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = doubleTapActionText ?: "+5s",
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
+                            "right" -> Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(0.38f)
+                                    .align(Alignment.CenterEnd),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PlayerTapBadge(
+                                    icon = Icons.Filled.FastForward,
+                                    text = doubleTapActionText ?: "+5s"
+                                )
                             }
-                            "center" -> {
-                                Box(
-                                    modifier = Modifier
-                                        .size(80.dp)
-                                        .align(Alignment.Center)
-                                        .glass(20.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(
-                                            if (viewModel.isPlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                                            contentDescription = "Play/Pause Toggle",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(40.dp)
-                                        )
-                                        Text(
-                                            text = doubleTapActionText ?: "",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.sp
-                                        )
-                                    }
-                                }
+                            "center" -> Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PlayerTapBadge(
+                                    icon = if (viewModel.isPlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                    text = doubleTapActionText ?: "",
+                                    circular = true
+                                )
                             }
                         }
                     }
@@ -4247,7 +4338,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 14.dp)
-                            .liquidGlass(radius = 16.dp, alpha = 0.42f, elevation = 4.dp)
+                            .liquidGlass(radius = 16.dp, tint = Color.Black, alpha = 0.46f, elevation = 3.dp)
                             .clickable {
                                 videoZoom = 1f
                                 videoPanX = 0f
@@ -4559,7 +4650,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                                     ) {
                                                         Text(
                                                             text = createdRoomCode!!,
-                                                            color = CinematicRed,
+                                                            color = AccentContent,
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 18.sp,
                                                             letterSpacing = 2.sp
@@ -4616,7 +4707,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                                     Column(modifier = Modifier.padding(12.dp)) {
                                                         Text(
                                                             text = existing.anime?.title ?: existing.name ?: "My Room",
-                                                            color = CinematicRed,
+                                                            color = AccentContent,
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 14.sp
                                                         )
@@ -5073,7 +5164,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianDark)
+            .cineVaultScreenBackground()
     ) {
         if (!isScanLoaded && downloadedFiles.isEmpty() && activeDownloads.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -5124,12 +5215,12 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                     onCancelSelected = { cancelSelectedDownloads() }
                 )
                 androidx.compose.foundation.lazy.LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 118.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (activeDownloads.isNotEmpty()) {
                         item {
-                            Text("Downloading...", color = CinematicRed, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+                            Text("Downloading...", color = AccentContent, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
                         }
                         items(activeDownloads) { active ->
                             val cineVaultDir = remember {
@@ -5223,7 +5314,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                     LinearProgressIndicator(
                                         progress = { if (active.progress > 0) active.progress / 100f else 0f },
                                         modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        color = CinematicRed,
+                                        color = AccentContent,
                                         trackColor = ObsidianDark
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -5259,7 +5350,11 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                                     append("${(seconds % 3600) / 60}m ${seconds % 60}s left")
                                                 }
                                             },
-                                            color = if (active.status == android.app.DownloadManager.STATUS_PAUSED) Color(0xFFFBBF24) else TextSecondary,
+                                            color = when (active.status) {
+                                                android.app.DownloadManager.STATUS_PAUSED -> Color(0xFFFBBF24)
+                                                android.app.DownloadManager.STATUS_FAILED -> Color(0xFFEF4444)
+                                                else -> TextSecondary
+                                            },
                                             fontSize = 11.sp
                                         )
                                     }
@@ -5267,8 +5362,9 @@ fun DownloadScreen(viewModel: MovieViewModel) {
 
                                 Spacer(modifier = Modifier.width(8.dp))
 
-                                // Pause / Resume & Cancel Control Buttons
-                                val isPaused = active.status == android.app.DownloadManager.STATUS_PAUSED || active.status == android.app.DownloadManager.STATUS_FAILED
+                                // Pause / Resume / Retry & Cancel Control Buttons
+                                val isFailed = active.status == android.app.DownloadManager.STATUS_FAILED
+                                val isPaused = active.status == android.app.DownloadManager.STATUS_PAUSED || isFailed
                                 val manager = remember { context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager }
 
                                 if (active.id < 0) IconButton(
@@ -5279,9 +5375,21 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                                        contentDescription = if (isPaused) "Resume" else "Pause",
-                                        tint = if (isPaused) Color(0xFF10B981) else Color.White,
+                                        imageVector = when {
+                                            isFailed -> Icons.Filled.Refresh
+                                            isPaused -> Icons.Filled.PlayArrow
+                                            else -> Icons.Filled.Pause
+                                        },
+                                        contentDescription = when {
+                                            isFailed -> "Retry download"
+                                            isPaused -> "Resume download"
+                                            else -> "Pause download"
+                                        },
+                                        tint = when {
+                                            isFailed -> Color(0xFFEF4444)
+                                            isPaused -> Color(0xFF10B981)
+                                            else -> TextPrimary
+                                        },
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -5760,7 +5868,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "IN-APP",
-                                    color = CinematicRed,
+                                    color = AccentContent,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier
@@ -6474,70 +6582,39 @@ fun OfflinePlayerScreen(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 when (offlineDoubleTapSide) {
-                    "left" -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(0.38f)
-                                .align(Alignment.CenterStart)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.White.copy(alpha = 0.22f), Color.Transparent)
-                                )
-                            ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Filled.Replay10, contentDescription = "Rewind 10s", tint = Color.White, modifier = Modifier.size(46.dp))
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(text = offlineDoubleTapText ?: "-10s", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
+                    "left" -> Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(0.38f)
+                            .align(Alignment.CenterStart),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayerTapBadge(
+                            icon = Icons.Filled.Replay10,
+                            text = offlineDoubleTapText ?: "-10s"
+                        )
                     }
-                    "right" -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(0.38f)
-                                .align(Alignment.CenterEnd)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.22f))
-                                )
-                            ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Filled.Forward10, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(46.dp))
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(text = offlineDoubleTapText ?: "+10s", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
+                    "right" -> Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(0.38f)
+                            .align(Alignment.CenterEnd),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayerTapBadge(
+                            icon = Icons.Filled.Forward10,
+                            text = offlineDoubleTapText ?: "+10s"
+                        )
                     }
-                    "center" -> {
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp)
-                                .align(Alignment.Center)
-                                .glass(20.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    if (isOfflinePlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                                    contentDescription = "Play/Pause",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Text(
-                                    text = offlineDoubleTapText ?: "",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp
-                                )
-                            }
-                        }
+                    "center" -> Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayerTapBadge(
+                            icon = if (isOfflinePlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            text = offlineDoubleTapText ?: "",
+                            circular = true
+                        )
                     }
                 }
             }
