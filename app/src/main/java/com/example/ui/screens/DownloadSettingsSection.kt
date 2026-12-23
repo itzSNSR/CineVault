@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -21,7 +22,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import com.example.data.download.MovieDownloadCleanup
+import com.example.ui.components.LiquidFilterChip
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -55,6 +65,12 @@ fun DownloadSettingsSection() {
     val hasStorageAccess = DownloadStorage.hasPublicStorageAccess()
     val directory = remember(settings.usePublicStorage, hasStorageAccess) { DownloadStorage.directory(context, settings) }
     val free = remember(directory) { DownloadStorage.availableBytes(directory) }
+    val scope = rememberCoroutineScope()
+    var orphanItems by remember { mutableStateOf<List<MovieDownloadCleanup.OrphanItem>?>(null) }
+    var orphanStatus by remember { mutableStateOf<String?>(null) }
+    var showMovieFolderNote by remember { mutableStateOf(false) }
+    var isMigratingMovies by remember { mutableStateOf(false) }
+    var movieMigrationText by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
@@ -173,6 +189,41 @@ fun DownloadSettingsSection() {
 
             HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.55f))
 
+            SwitchRow(
+                "Organize downloads into folders",
+                settings.organizeIntoFolders
+            ) { value ->
+                if (value) showMovieFolderNote = true
+                else update { it.copy(organizeIntoFolders = false) }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    orphanStatus ?: "Leftover files from deleted movies",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    scope.launch {
+                        val found = withContext(Dispatchers.IO) { MovieDownloadCleanup.scanOrphans(context) }
+                        if (found.isEmpty()) {
+                            orphanStatus = "No leftover download artifacts found."
+                        } else {
+                            orphanItems = found
+                        }
+                    }
+                }) {
+                    Text("Scan leftovers", color = AccentContent, fontSize = 12.sp)
+                }
+            }
+
+            HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.55f))
+
             SwitchRow("Retry failed downloads", settings.automaticRetry) { value ->
                 update { it.copy(automaticRetry = value) }
             }
@@ -192,14 +243,100 @@ fun DownloadSettingsSection() {
             SettingHeader("Speed limit")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 speedLimits.forEach { (kb, label) ->
-                    FilterChip(
+                    LiquidFilterChip(
                         selected = settings.speedLimitKbps == kb,
                         onClick = { update { it.copy(speedLimitKbps = kb) } },
-                        label = { Text(label, fontSize = 12.sp) }
+                        label = label
                     )
                 }
             }
         }
+    }
+
+    if (showMovieFolderNote) {
+        AlertDialog(
+            onDismissRequest = { showMovieFolderNote = false },
+            containerColor = Appearance.palette.surface,
+            shape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 18.dp),
+            title = { Text("Organize movie downloads?", color = TextPrimary) },
+            text = {
+                Text(
+                    "Choose whether to apply show folders only to new movie downloads, or safely copy, verify, relink and move existing completed downloads (active downloads are skipped).",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        update { it.copy(organizeIntoFolders = true) }
+                        showMovieFolderNote = false
+                        isMigratingMovies = true
+                        movieMigrationText = "Preparing migration…"
+                        scope.launch {
+                            val rep = com.example.data.download.DownloadFolderMigrator.migrateMovieDownloads(
+                                context = context,
+                                organizeIntoFolders = true,
+                                onProgress = { p -> movieMigrationText = "Moving ${p.current}/${p.total}: ${p.label}" }
+                            )
+                            isMigratingMovies = false
+                            orphanStatus = rep.message
+                        }
+                    }) { Text("Move existing", color = AccentContent, fontWeight = FontWeight.SemiBold) }
+                    TextButton(onClick = {
+                        update { it.copy(organizeIntoFolders = true) }
+                        showMovieFolderNote = false
+                    }) { Text("New only", color = TextPrimary) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMovieFolderNote = false }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
+    }
+
+    if (isMigratingMovies) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = Appearance.palette.surface,
+            shape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 18.dp),
+            title = { Text("Moving movie downloads", color = TextPrimary) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.CircularProgressIndicator(color = AccentContent, strokeWidth = 2.dp, modifier = androidx.compose.ui.Modifier.size(22.dp))
+                    Text(movieMigrationText, color = TextSecondary, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    orphanItems?.let { items ->
+        val totalBytes = items.sumOf { it.sizeBytes }
+        AlertDialog(
+            onDismissRequest = { orphanItems = null },
+            containerColor = Appearance.palette.surface,
+            title = { Text("Remove ${items.size} leftover items?", color = TextPrimary) },
+            text = {
+                Text(
+                    "App-owned posters, subtitles, locks, temp fragments and empty folders with no video files (${DownloadStorage.formatBytes(totalBytes)} reclaimable).",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    orphanItems = null
+                    scope.launch {
+                        val rep = withContext(Dispatchers.IO) { MovieDownloadCleanup.removeOrphans(items) }
+                        orphanStatus = "Removed ${rep.deletedFiles} items (${DownloadStorage.formatBytes(rep.reclaimedBytes)} freed)"
+                    }
+                }) { Text("Clean up", color = AccentContent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { orphanItems = null }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
     }
 }
 

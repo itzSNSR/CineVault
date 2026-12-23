@@ -34,7 +34,9 @@ data class DownloadSettings(
     val automaticRetry: Boolean = true,
     val maxRetries: Int = 5,
     val speedLimitKbps: Int = 0,
-    val usePublicStorage: Boolean = true
+    val usePublicStorage: Boolean = true,
+    /** Issue 15: independent Movies folder-organization preference (default OFF). */
+    val organizeIntoFolders: Boolean = false
 ) {
     val estimatedParallelConnections: Int
         get() = (parallelDownloads.coerceIn(1, 5)) * (connectionsPerDownload.coerceIn(1, 8))
@@ -61,6 +63,7 @@ object DownloadPreferences {
     private const val KEY_MAX_RETRY = "max_retries"
     private const val KEY_LIMIT = "speed_limit_kbps"
     private const val KEY_PUBLIC_STORAGE = "use_public_storage"
+    private const val KEY_ORGANIZE_FOLDERS = "organize_into_folders"
 
     private val _state = MutableStateFlow(DownloadSettings())
     val state: StateFlow<DownloadSettings> = _state.asStateFlow()
@@ -85,7 +88,8 @@ object DownloadPreferences {
             automaticRetry = prefs.getBoolean(KEY_RETRY, true),
             maxRetries = prefs.getInt(KEY_MAX_RETRY, 5).coerceIn(0, 10),
             speedLimitKbps = prefs.getInt(KEY_LIMIT, 0).coerceAtLeast(0),
-            usePublicStorage = prefs.getBoolean(KEY_PUBLIC_STORAGE, true)
+            usePublicStorage = prefs.getBoolean(KEY_PUBLIC_STORAGE, true),
+            organizeIntoFolders = prefs.getBoolean(KEY_ORGANIZE_FOLDERS, false)
         )
     }
 
@@ -105,6 +109,7 @@ object DownloadPreferences {
             .putInt(KEY_MAX_RETRY, next.maxRetries)
             .putInt(KEY_LIMIT, next.speedLimitKbps)
             .putBoolean(KEY_PUBLIC_STORAGE, next.usePublicStorage)
+            .putBoolean(KEY_ORGANIZE_FOLDERS, next.organizeIntoFolders)
         editor.apply()
         _state.value = next
         DownloadConcurrencyController.onLimitsChanged()

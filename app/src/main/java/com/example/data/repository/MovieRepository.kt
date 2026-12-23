@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.castle.CastleRepository
 import com.example.data.local.FavoriteEntity
+import com.example.data.local.HeartFavoriteEntity
 import com.example.data.local.HistoryEntity
 import com.example.data.local.MovieDao
 import com.example.data.model.*
@@ -28,6 +29,7 @@ class MovieRepository(
 
     // Room Databases operations
     val favorites: Flow<List<FavoriteEntity>> = dao.getAllFavorites()
+    val heartFavorites: Flow<List<HeartFavoriteEntity>> = dao.getAllHeartFavorites()
     val history: Flow<List<HistoryEntity>> = dao.getAllHistory()
 
     suspend fun insertFavorite(favorite: FavoriteEntity) = withContext(Dispatchers.IO) {
@@ -45,6 +47,18 @@ class MovieRepository(
     fun isFavorite(id: String): Flow<Boolean> = dao.isFavorite(id)
     suspend fun isFavoriteDirect(id: String): Boolean = withContext(Dispatchers.IO) {
         dao.isFavoriteDirect(id)
+    }
+
+    suspend fun insertHeartFavorite(favorite: com.example.data.local.HeartFavoriteEntity) = withContext(Dispatchers.IO) {
+        dao.insertHeartFavorite(favorite)
+    }
+
+    suspend fun deleteHeartFavorite(id: String) = withContext(Dispatchers.IO) {
+        dao.deleteHeartFavoriteById(id)
+    }
+
+    suspend fun isHeartFavoriteDirect(id: String): Boolean = withContext(Dispatchers.IO) {
+        dao.isHeartFavoriteDirect(id)
     }
 
     suspend fun insertHistory(history: HistoryEntity) = withContext(Dispatchers.IO) {
@@ -331,8 +345,23 @@ class MovieRepository(
         }
     }
 
+    private fun isCastleSubject(subjectId: String): Boolean = when {
+        CastleRepository.isCastleSubject(subjectId) -> true
+        subjectId.startsWith("anifam_") || subjectId.startsWith("mb_") || subjectId.startsWith("moviebox_") -> false
+        else -> isCastle
+    }
+
+    private fun isAniFamSubject(subjectId: String): Boolean = when {
+        subjectId.startsWith("anifam_") -> true
+        CastleRepository.isCastleSubject(subjectId) || subjectId.startsWith("mb_") || subjectId.startsWith("moviebox_") -> false
+        else -> isAniFam
+    }
+
+    private fun movieBoxRawId(subjectId: String): String =
+        subjectId.removePrefix("mb_").removePrefix("moviebox_")
+
     suspend fun getDetailRec(subjectId: String): List<MovieSubject> = withContext(Dispatchers.IO) {
-        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+        if (isCastleSubject(subjectId)) {
             val recs = try {
                 castleRepository.getRecommendations(subjectId)
             } catch (e: Exception) {
@@ -341,7 +370,7 @@ class MovieRepository(
             noteCastleResult()
             return@withContext recs
         }
-        if (isAniFam) {
+        if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId)
             val cached = if (numId != null) aniFamDetailCache[numId] else null
             if (cached != null && cached.recommended.isNotEmpty()) {
@@ -350,8 +379,9 @@ class MovieRepository(
             emptyList()
         } else {
             try {
+                val rawId = movieBoxRawId(subjectId)
                 val req = mapOf(
-                    "subjectId" to subjectId,
+                    "subjectId" to rawId,
                     "page" to 1,
                     "pageSize" to 15
                 )
@@ -547,10 +577,6 @@ class MovieRepository(
         }
     }
 
-    private fun isAniFamSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("mb_"))
-    }
-
     private fun parseAniFamId(subjectId: String): Int? {
         return subjectId.removePrefix("anifam_").toIntOrNull()
     }
@@ -559,7 +585,7 @@ class MovieRepository(
         val cached = detailCache[subjectId]
         if (cached != null) return@withContext cached
 
-        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+        if (isCastleSubject(subjectId)) {
             val detail = try {
                 castleRepository.getDetail(subjectId)
             } catch (e: Exception) {
@@ -650,7 +676,7 @@ class MovieRepository(
             }
         } else {
             try {
-                val response = api.getDetail(subjectId)
+                val response = api.getDetail(movieBoxRawId(subjectId))
                 if ((response.code == 200 || response.code == 0) && response.data != null) {
                     detailCache[subjectId] = response.data
                     response.data
@@ -664,7 +690,7 @@ class MovieRepository(
     }
 
     suspend fun getEpisodes(subjectId: String, season: Int): List<Episode> = withContext(Dispatchers.IO) {
-        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+        if (isCastleSubject(subjectId)) {
             val episodes = try {
                 castleRepository.getEpisodes(subjectId, season)
             } catch (e: Exception) {
@@ -678,7 +704,6 @@ class MovieRepository(
             try {
                 val epResponse = aniFamApi.getEpisodes(numId)
                 val detail = detailCache[subjectId] ?: detailCache["anifam_$numId"] ?: detailCache[numId.toString()]
-                val still = detail?.poster ?: ""
                 epResponse.data.map { ep ->
                     aniFamEpisodeMap["${numId}_${ep.episodeNumber}"] = ep.id
                     aniFamEpisodeItemMap[ep.id] = ep
@@ -688,20 +713,22 @@ class MovieRepository(
                         episodeNumber = ep.episodeNumber,
                         seasonNumber = 1,
                         duration = detail?.duration ?: "24 min",
-                        stillPath = still
+                        // Never repeat the series poster as every episode thumbnail.
+                        stillPath = ""
                     )
                 }
             } catch (e: Exception) {
                 emptyList()
             }
         } else {
-            val detail = getDetail(subjectId)
+            val cleanId = movieBoxRawId(subjectId)
+            val detail = getDetail(subjectId) ?: getDetail(cleanId)
             if (detail != null && detail.seasonList.isNotEmpty()) {
                 val seasonInfo = detail.seasonList.find { it.season == season }
                 if (seasonInfo != null) {
                     return@withContext seasonInfo.episodeList.map { epInfo ->
                         Episode(
-                            episodeId = "${subjectId}_S${season}_E${epInfo.episode}",
+                            episodeId = "${cleanId}_S${season}_E${epInfo.episode}",
                             title = epInfo.title.ifEmpty { "Episode ${epInfo.episode}" },
                             episodeNumber = epInfo.episode,
                             seasonNumber = season,
@@ -723,7 +750,7 @@ class MovieRepository(
         resourceId: String? = null,
         aniFam: Boolean = isAniFamSubject(subjectId)
     ): PlayInfo = withContext(Dispatchers.IO) {
-        if (isCastle || CastleRepository.isCastleSubject(subjectId)) {
+        if (isCastleSubject(subjectId)) {
             val info = try {
                 castleRepository.getPlayInfo(subjectId, season, episode, resourceId)
             } catch (e: Exception) {
@@ -820,7 +847,7 @@ class MovieRepository(
             }
         } else {
             try {
-                api.playInfo(subjectId, season, episode, quality, resourceId)
+                api.playInfo(movieBoxRawId(subjectId), season, episode, quality, resourceId)
             } catch (e: Exception) {
                 PlayInfo(emptyList(), emptyList())
             }

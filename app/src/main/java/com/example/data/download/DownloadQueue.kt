@@ -19,7 +19,7 @@ object DownloadQueue {
     private fun prefs(c: Context) = c.getSharedPreferences("offline_transfers", Context.MODE_PRIVATE)
     private fun scheduler(c: Context) = c.getSystemService(JobScheduler::class.java)
     private fun read(c: Context, id: Int) = prefs(c).getString("job_$id", null)?.let(::JSONObject)
-    private fun rows(c: Context) = prefs(c).all.filterKeys { it.startsWith("job_") }.values.map { JSONObject(it as String) }
+    internal fun rows(c: Context) = prefs(c).all.filterKeys { it.startsWith("job_") }.values.map { JSONObject(it as String) }
     private fun save(c: Context, row: JSONObject) {
         check(prefs(c).edit().putString("job_${row.getInt("id")}", row.toString()).commit()) { "Unable to save download state" }
     }
@@ -101,6 +101,7 @@ object DownloadQueue {
         save(c, row.put("state", if (cancel) "Cancelled" else "Paused").put("generation", row.getInt("generation") + 1))
         scheduler(c).cancel(id)
         cancelCalls(id)
+        com.example.notifications.CineVaultNotifications.cancelDownloadNotification(c, id)
         if (cancel) cleanCancelled(c, id)
     }
 
@@ -152,6 +153,31 @@ object DownloadQueue {
     @Synchronized fun retryFailed(c: Context) {
         for (row in rows(c)) {
             if (row.getString("state") == "Failed") resume(c, row.getInt("id"))
+        }
+    }
+
+    /** Updates completed queue rows atomically when an existing download folder is migrated (Issue 15). */
+    @Synchronized fun updatePathsForFolder(c: Context, oldFolderPath: String, newFolderPath: String) {
+        val oldNorm = oldFolderPath.trimEnd(File.separatorChar)
+        for (row in rows(c)) {
+            val rowFolder = row.optString("folder").trimEnd(File.separatorChar)
+            if (rowFolder == oldNorm) {
+                row.put("folder", newFolderPath)
+                val out = row.optString("output")
+                if (out.startsWith(oldNorm + File.separator)) {
+                    row.put("output", newFolderPath + out.removePrefix(oldNorm))
+                }
+                save(c, row)
+            }
+        }
+    }
+
+    /** Removes completed rows matching a deleted video file path (Issue 14). */
+    @Synchronized fun removeRowsForFile(c: Context, filePath: String) {
+        for (row in rows(c)) {
+            if (row.optString("output") == filePath) {
+                prefs(c).edit().remove("job_${row.getInt("id")}").apply()
+            }
         }
     }
 
@@ -227,8 +253,20 @@ object DownloadQueue {
             synchronized(lock(id)) {
                 val row = read(c, id) ?: return@execute
                 if (row.getString("state") != "Cancelled") return@execute
+                val folder = File(row.getString("folder"))
                 val partials = MultiConnectionTransfer.pieces(part(row), row.optInt("rangeCount")) + part(row)
-                if (partials.all { !it.exists() || it.delete() }) {
+                val extraTemps = folder.listFiles()?.filter { f ->
+                    f.isFile && (f.name.startsWith(".cv-$id.batch-") || f.name == ".cv-subtitles.lock")
+                }.orEmpty()
+                val allDeleted = (partials + extraTemps).all { !it.exists() || it.delete() }
+                if (allDeleted) {
+                    if (folder.isDirectory && folder.listFiles().isNullOrEmpty()) {
+                        runCatching { folder.delete() }
+                        val showDir = folder.parentFile
+                        if (showDir != null && showDir.isDirectory && showDir.listFiles().isNullOrEmpty()) {
+                            runCatching { showDir.delete() }
+                        }
+                    }
                     prefs(c).edit().remove("job_$id").commit()
                 }
             }
@@ -323,6 +361,14 @@ class VideoDownloadService : JobService() {
                                 error is java.io.IOException && error !is InvalidMedia
                             it.put("attempt", attempts).put("state", if (retry) "Retrying" else "Failed")
                                 .put("error", error.localizedMessage ?: error.javaClass.simpleName)
+                        }
+                        if (!retry) {
+                            com.example.notifications.CineVaultNotifications.showDownloadFailed(
+                                context = this,
+                                jobId = id,
+                                title = row.optString("title", "Download"),
+                                error = error.localizedMessage ?: error.javaClass.simpleName
+                            )
                         }
                     } catch (_: InterruptedException) { }
                 } finally {

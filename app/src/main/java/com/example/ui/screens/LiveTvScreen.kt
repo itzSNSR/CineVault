@@ -1516,10 +1516,10 @@ fun UnifiedLiveTvPlayerDialog(
         }
     }
 
-    // System bars immersive mode handling
+    // System bars immersive mode handling (always keep edge-to-edge so IME insets are never double-counted)
     fun updateSystemBars(immersive: Boolean) {
         activity?.window?.let { window ->
-            WindowCompat.setDecorFitsSystemWindows(window, !immersive)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             if (immersive) {
                 controller.hide(WindowInsetsCompat.Type.systemBars())

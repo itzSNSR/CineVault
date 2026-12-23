@@ -1594,7 +1594,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                 if (mainData != null) {
                                     val mutableData = data.toMutableMap()
 
-                                    listOf("description", "duration", "year", "imdbRating", "genres", "staffList", "actorList", "totalSeasons", "totalEpisode").forEach { key ->
+                                    listOf("description", "duration", "year", "releaseDate", "imdbRatingValue", "imdbRate", "starRating", "score", "imdbRating", "genres", "staffList", "actorList", "totalSeasons", "totalEpisode").forEach { key ->
 
                                         val mainVal = mainData[key]
 
@@ -1627,16 +1627,15 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                         val rawCast = data["staffList"] as? List<Map<String, Any?>> ?: data["actorList"] as? List<Map<String, Any?>> ?: emptyList()
 
                         val cast = rawCast.mapNotNull { castMember ->
+                            val rawName = (castMember["name"] ?: castMember["actorName"] ?: "").toString().trim()
+                            if (rawName.isEmpty() || rawName.equals("Unknown", ignoreCase = true)) return@mapNotNull null
 
-                            val name = castMember["name"] ?: castMember["actorName"] ?: "Unknown"
-
-                            val role = castMember["character"] ?: castMember["role"] ?: "Cast"
+                            val role = (castMember["character"] ?: castMember["role"] ?: "").toString().trim()
 
                             val rawAvatar = (castMember["avatarUrl"] ?: castMember["avatar"] ?: castMember["photo"] ?: castMember["poster"] ?: "").toString()
-                            val avatar = com.example.util.ImageOptimizer.getOptimalUrl(rawAvatar, 180)
+                            val avatar = if (rawAvatar.isNotBlank()) com.example.util.ImageOptimizer.getOptimalUrl(rawAvatar, 180) else ""
 
-                            mapOf("name" to name, "role" to role, "avatar" to avatar)
-
+                            mapOf("name" to rawName, "role" to role, "avatar" to avatar)
                         }
 
                         mutableMapped["cast"] = cast
@@ -1649,34 +1648,29 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         for (dub in rawDubs) {
                             val dubSubId = dub["subjectId"]?.toString() ?: continue
+                            val cleanDubName = cleanAudioLabel(dub["lanName"]?.toString() ?: dub["name"]?.toString())
+                                ?: "Original Audio"
 
                             consolidatedDetectors.add(mapOf(
-
                                 "resourceId" to "dub_$dubSubId",
-
-                                "name" to (dub["lanName"] ?: "Custom Dub"),
-
+                                "name" to cleanDubName,
                                 "totalEpisode" to 0
-
                             ))
-
                         }
 
                         val detectors = data["resourceDetectors"] as? List<Map<String, Any?>> ?: emptyList()
 
-                        for (d in detectors) {
+                        for ((idx, d) in detectors.withIndex()) {
                             val resId = d["resourceId"]?.toString() ?: continue
+                            // Never expose uploader usernames (`uploadBy`) as audio language labels.
+                            val cleanName = cleanAudioLabel(d["name"]?.toString() ?: d["lanName"]?.toString())
+                                ?: if (detectors.size == 1) "Default Source" else "Source ${idx + 1}"
 
                             consolidatedDetectors.add(mapOf(
-
                                 "resourceId" to "res_$resId",
-
-                                "name" to (d["name"] ?: d["uploadBy"] ?: "Resource"),
-
+                                "name" to cleanName,
                                 "totalEpisode" to (d["totalEpisode"] ?: 0)
-
                             ))
-
                         }
 
                         mutableMapped["resourceDetectors"] = consolidatedDetectors
@@ -1692,38 +1686,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                         Pair(200, toJsonString(responseBody))
 
                     } catch (e: Exception) {
-                        Log.w("LocalMovieBoxServer", "Detail fallback triggered: ${e.message}")
-
-                        val mockMovie = getMockTrending().find { it["subjectId"] == subjectId } ?: getMockTrending()[0]
-
-                        val mutableMapped = mockMovie.toMutableMap()
-
-                        mutableMapped["cast"] = listOf(
-
-                            mapOf("name" to "Keanu Reeves", "role" to "Neo", "avatar" to "https://image.tmdb.org/t/p/w500/b9v69EMT2g7uY78MKg6Y67688v6.jpg"),
-
-                            mapOf("name" to "Carrie-Anne Moss", "role" to "Trinity", "avatar" to "https://image.tmdb.org/t/p/w500/8gRE3687bcu6797hY0A1vGZ6P6V.jpg")
-
-                        )
-
-                        mutableMapped["languages"] = listOf(
-
-                            mapOf("id" to "sub_en", "subjectId" to subjectId, "name" to "English Dub", "type" to "dub"),
-
-                            mapOf("id" to "res_hd", "subjectId" to subjectId, "name" to "Google Resource (1080p)", "type" to "resource")
-
-                        )
-
-                        val responseBody = mapOf(
-
-                            "code" to 0,
-
-                            "data" to mutableMapped
-
-                        )
-
-                        Pair(200, toJsonString(responseBody))
-
+                        Log.w("LocalMovieBoxServer", "Detail lookup failed for $subjectId: ${e.message}")
+                        Pair(502, toJsonString(mapOf("code" to 502, "message" to "Details unavailable")))
                     }
 
                 }
@@ -1821,7 +1785,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                             (r["epNum"] ?: r["episodeCount"])?.toString()?.let { toNumericIntOrNull(it) }
                                         }?.maxOrNull() ?: 0
 
-                                        val maxEp = maxOf(maxEpVal, countMax, resolutionMax).coerceAtMost(400)
+                                        val maxEp = maxOf(maxEpVal, countMax, resolutionMax).coerceAtMost(5000)
 
                                         for (i in 1..maxEp) {
                                             perEpisodeMeta.putIfAbsent(i, emptyMap())
@@ -3426,11 +3390,18 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         }
 
-        val score = (itemData["imdbRatingValue"] ?: itemData["imdbRate"] ?: itemData["starRating"] ?: itemData["score"] ?: "8.5").toString()
+        val rawScore = (itemData["imdbRatingValue"] ?: itemData["imdbRate"] ?: itemData["starRating"] ?: itemData["score"] ?: itemData["imdbRating"])?.toString()?.trim()
+        val score = rawScore?.takeIf {
+            it.isNotEmpty() && !it.equals("null", ignoreCase = true) && it != "0" && it != "0.0"
+        } ?: ""
 
-        val releaseDate = (itemData["releaseDate"] ?: itemData["releaseTime"] ?: itemData["year"] ?: "2026").toString()
+        val releaseDate = (itemData["releaseDate"] ?: itemData["releaseTime"] ?: itemData["year"])?.toString()?.trim().orEmpty()
 
-        val year = if (releaseDate.length >= 4) releaseDate.substring(0, 4) else "2026"
+        val year = when {
+            releaseDate.isEmpty() || releaseDate.equals("null", ignoreCase = true) -> ""
+            releaseDate.length >= 4 -> releaseDate.substring(0, 4).takeIf { it.all(Char::isDigit) } ?: releaseDate
+            else -> releaseDate
+        }
 
         val runtime = itemData["duration"] ?: itemData["runtime"] ?: itemData["minute"] ?: ""
 
@@ -3454,6 +3425,14 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
         }
 
         val optimalPoster = com.example.util.ImageOptimizer.getOptimalUrl(posterUrl, 360)
+        var backdropUrl = ""
+        val hpObj = itemData["horizontalPoster"] ?: itemData["horizontalCover"] ?: itemData["banner"]
+        if (hpObj is Map<*, *>) {
+            backdropUrl = (hpObj["url"] ?: hpObj["webpUrl"] ?: "").toString()
+        } else if (hpObj is String) {
+            backdropUrl = hpObj
+        }
+        if (backdropUrl.startsWith("//")) backdropUrl = "https:$backdropUrl"
 
         return mapOf(
 
@@ -3470,6 +3449,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
             "cover" to optimalPoster,
 
             "originalPoster" to posterUrl,
+
+            "horizontalPoster" to backdropUrl,
 
             "blurHash" to blurHash,
 
@@ -3491,6 +3472,19 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         )
 
+    }
+
+    /** Strips usernames, handles, and raw technical IDs from provider audio labels. */
+    private fun cleanAudioLabel(raw: String?): String? {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
+        if (clean.contains("@") || clean.contains("http", ignoreCase = true)) return null
+        if (clean.length > 28 && !clean.contains(" ")) return null
+        val lower = clean.lowercase()
+        val technical = listOf("user_", "uploader", "admin", "bot", "rip", "web-dl", "x264", "x265", "hevc", "h264", "aac", "mp4")
+        if (technical.any { lower.contains(it) }) return null
+        if (clean.all { it.isDigit() || it == '_' || it == '-' }) return null
+        return clean
     }
 
     /**
@@ -4165,10 +4159,17 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         }
 
-        // Auto-recover from 401 JWT Token Expired by generating a fresh guest token and retrying immediately
-
-        if (response.code == 401 || resBody.contains("JWT token has expired") || resBody.contains("\"code\":401") || resBody.contains("\"code\": 401")) {
-            Log.w("LocalMovieBoxServer", "401 Expired Token encountered: bootstrapping a fresh guest token...")
+        // Auto-recover from 401/441 JWT Token Expired / missing token by bootstrapping a fresh guest token and retrying immediately.
+        val needsTokenRefresh = response.code == 401 ||
+            response.code == 441 ||
+            resBody.contains("JWT token has expired") ||
+            resBody.contains("miss token", ignoreCase = true) ||
+            resBody.contains("\"code\":401") ||
+            resBody.contains("\"code\": 401") ||
+            resBody.contains("\"code\":441") ||
+            resBody.contains("\"code\": 441")
+        if (needsTokenRefresh && endpoint != "/wefeed-mobile-bff/user-api/visitor-login") {
+            Log.w("LocalMovieBoxServer", "HTTP ${response.code} auth/token error encountered: bootstrapping a fresh guest token...")
 
             if (isUserLoggedIn) {
                 prefs.edit().remove("user_auth_token").remove("user_info_json").apply()

@@ -69,18 +69,22 @@ fun CineVaultMorphLoader(
         }
     }
     val reducedMotion = systemReducedMotion || !Appearance.animationsEnabled
-    val transition = rememberInfiniteTransition(label = "cinevault-morph")
-    val animatedPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "morph-phase"
-    )
-    // When the system disables animations, hold the recognizable brand mark.
-    val phase = if (reducedMotion) 0f else animatedPhase
+    // Branch before rememberInfiniteTransition so no animation loop runs when Animations is OFF.
+    val phase = if (reducedMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "cinevault-morph")
+        val animatedPhase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "morph-phase"
+        )
+        animatedPhase
+    }
 
     // 0 at the logo, 1 at the play mark, then back to 0 seamlessly.
     val morph = 1f - abs(phase * 2f - 1f)

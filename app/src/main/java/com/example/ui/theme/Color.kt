@@ -5,20 +5,29 @@ import androidx.compose.ui.graphics.lerp
 
 // Dynamic CineVault palette. These are computed from [Appearance] snapshot
 // state, so every composable that reads them recomposes immediately when the
-// user changes the appearance mode or accent colour.
+// user changes the appearance mode or colour palette.
 
-/** Primary brand accent. Follows the selected accent colour. */
+/** Primary brand accent. Follows the selected colour palette. */
 val CinematicRed: Color get() = Appearance.accent
 
 /** Deeper shade of the accent for pressed states and subtle gradients. */
 val CrimsonRed: Color get() = lerp(Appearance.accent, Color.Black, 0.32f)
 
-/** Soft highlight derived from the accent (or a neutral sheen in Minimal mode). */
+/** Secondary highlight coordinated with the active palette. */
+val SecondaryHighlight: Color get() = Appearance.secondaryAccent
+
+/** Fixed CineVault / CineMusic wordmark colours — independent of user palette selection. */
+val BrandCineColor: Color get() = Appearance.brandCineColor
+val BrandVaultPurple: Color get() = Appearance.brandVaultColor
+val BrandMusicGreen: Color
+    get() = if (Appearance.resolvedDark) Color(0xFF30C878) else Color(0xFF17874D)
+
+/** Soft neutral highlight (never bleeds palette hues into clear glass). */
 val GlassHighlight: Color
-    get() = if (Appearance.isMinimal) {
+    get() = if (Appearance.isMinimal || Appearance.isLegacy) {
         Appearance.palette.textSecondary
     } else {
-        lerp(Appearance.accent, Color.White, 0.62f)
+        lerp(Appearance.palette.textPrimary, Color.White, 0.45f)
     }
 
 val ObsidianDark: Color get() = Appearance.palette.background

@@ -1,30 +1,16 @@
 package com.example.ui.screens
 
-import com.example.ui.theme.Appearance
-import com.example.ui.components.liquidGlass
-import com.example.ui.theme.AccentContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,17 +20,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.download.DownloadQueue
 import com.example.data.download.DownloadStorage
+import com.example.ui.theme.*
 import com.example.ui.viewmodel.ActiveDownload
-import com.example.ui.theme.CinematicRed
-import com.example.ui.theme.ObsidianCard
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 
 /**
- * Global controls for the shared download queue. Counts come from real job
- * state: only RUNNING jobs are "active", PENDING ones are genuinely queued.
+ * Compact media-manager toolbar for Downloads. Shows only applicable actions
+ * and tucks secondary batch operations into an overflow menu.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DownloadManagerToolbar(
     active: List<ActiveDownload>,
@@ -55,80 +37,99 @@ fun DownloadManagerToolbar(
 ) {
     val context = LocalContext.current
     val running = active.count { it.status == android.app.DownloadManager.STATUS_RUNNING }
+    val paused = active.count { it.status == android.app.DownloadManager.STATUS_PAUSED }
     val queued = active.count { it.status == android.app.DownloadManager.STATUS_PENDING }
     val failed = active.count { it.status == android.app.DownloadManager.STATUS_FAILED }
     val totalSpeed = active.sumOf { it.bytesPerSecond }
+    var menuOpen by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).liquidGlass(radius = 18.dp, alpha = 0.50f)
+    val countsText = remember(running, paused, queued, failed) {
+        buildList {
+            if (running > 0) add("$running active")
+            if (paused > 0) add("$paused paused")
+            if (queued > 0) add("$queued queued")
+            if (failed > 0) add("$failed failed")
+        }.joinToString(" · ")
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "$running active · $queued queued" + if (failed > 0) " · $failed failed" else "",
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Total speed ${DownloadStorage.formatBytes(totalSpeed)}/s",
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
+        Column(modifier = Modifier.weight(1f)) {
+            if (totalSpeed > 0L) {
                 Text(
-                    "Limit ${com.example.data.download.DownloadPreferences.current.parallelDownloads}",
-                    color = AccentContent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    text = "${DownloadStorage.formatBytes(totalSpeed)}/s",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
-                    onClick = { DownloadQueue.pauseAll(context) },
-                    label = { Text("Pause all", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Filled.PauseCircle, null, Modifier.size(16.dp)) },
-                    colors = AssistChipDefaults.assistChipColors(labelColor = TextPrimary)
-                )
-                AssistChip(
-                    onClick = { DownloadQueue.resumeAll(context) },
-                    label = { Text("Resume all", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Filled.PlayCircle, null, Modifier.size(16.dp)) },
-                    colors = AssistChipDefaults.assistChipColors(labelColor = TextPrimary)
-                )
-                AssistChip(
-                    onClick = { DownloadQueue.retryFailed(context) },
-                    label = { Text("Retry failed", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Filled.DoneAll, null, Modifier.size(16.dp)) },
-                    colors = AssistChipDefaults.assistChipColors(labelColor = TextPrimary)
-                )
-                AssistChip(
-                    onClick = { DownloadQueue.clearCompleted(context) },
-                    label = { Text("Clear completed", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Filled.DeleteSweep, null, Modifier.size(16.dp)) },
-                    colors = AssistChipDefaults.assistChipColors(labelColor = TextPrimary)
-                )
-                AssistChip(
-                    onClick = onToggleSelection,
-                    label = { Text(if (selectionMode) "Done" else "Select", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Filled.Checklist, null, Modifier.size(16.dp)) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        labelColor = if (selectionMode) CinematicRed else TextPrimary
-                    )
-                )
-                if (selectionMode) {
-                    AssistChip(
-                        onClick = onCancelSelected,
-                        label = { Text("Cancel $selectedCount", fontSize = 11.sp) },
-                        colors = AssistChipDefaults.assistChipColors(labelColor = Color(0xFFEF4444))
+            if (countsText.isNotBlank()) {
+                Text(text = countsText, color = TextSecondary, fontSize = 12.sp)
+            }
+        }
+
+        if (selectionMode) {
+            TextButton(onClick = onCancelSelected, enabled = selectedCount > 0) {
+                Text("Cancel ($selectedCount)", color = Color(0xFFEF4444), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            TextButton(onClick = onToggleSelection) {
+                Text("Done", color = AccentContent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        } else {
+            if (running > 0) {
+                IconButton(onClick = { DownloadQueue.pauseAll(context) }) {
+                    Icon(Icons.Filled.PauseCircle, contentDescription = "Pause all", tint = TextPrimary)
+                }
+            }
+            if (paused > 0 || queued > 0) {
+                IconButton(onClick = { DownloadQueue.resumeAll(context) }) {
+                    Icon(Icons.Filled.PlayCircle, contentDescription = "Resume all", tint = AccentContent)
+                }
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More download actions", tint = TextSecondary)
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = Appearance.palette.surface,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    if (failed > 0) {
+                        DropdownMenuItem(
+                            text = { Text("Retry failed", color = TextPrimary, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, null, tint = AccentContent, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                DownloadQueue.retryFailed(context)
+                            }
+                        )
+                    }
+                    if (active.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("Select items", color = TextPrimary, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Checklist, null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                onToggleSelection()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Clear completed", color = TextPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.DeleteSweep, null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            menuOpen = false
+                            DownloadQueue.clearCompleted(context)
+                        }
                     )
                 }
             }
-            Text(
-                "Downloaded subtitles are saved with the episode and auto-detected offline.",
-                color = TextSecondary, fontSize = 10.sp
-            )
         }
     }
 }

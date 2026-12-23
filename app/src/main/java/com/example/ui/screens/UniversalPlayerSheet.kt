@@ -158,6 +158,8 @@ internal fun UniversalPlayerSheet(
     surround: SurroundAudioProcessor? = null,
     extraPlayback: @Composable () -> Unit = {},
     extraVideo: @Composable () -> Unit = {},
+    localAudioLabels: Map<Int, String> = emptyMap(),
+    castleAudio: com.example.data.castle.CastleAudio? = null,
     extraAudio: @Composable () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -238,10 +240,10 @@ internal fun UniversalPlayerSheet(
                     }
 
                     PlayerTab.AUDIO -> {
-                        item { extraAudio() }
+                        if (online) item { extraAudio() }
                         item {
                             Section("Audio track")
-                            StreamTracks(player, C.TRACK_TYPE_AUDIO)
+                            StreamTracks(player, C.TRACK_TYPE_AUDIO, localAudioLabels = localAudioLabels, castleAudio = castleAudio)
                         }
                         if (display != null) {
                             item { AudioFormatCard(audioFormat) }
@@ -861,11 +863,14 @@ internal fun PlayerVideoSettings(
 internal fun PlayerAudioSettings(
     vm: com.example.ui.viewmodel.MovieViewModel,
     subject: com.example.data.model.MovieSubject,
+    livePositionMs: () -> Long = { vm.playbackProgressMs },
+    activeResource: com.example.data.model.ResourceDetector? = vm.selectedResource,
     close: () -> Unit
 ) {
-    OptionRow("Audio / source", (vm.originalSubjectDetail ?: subject).resourceDetectors, vm.selectedResource, { it.name }) {
+    OptionRow("Audio / source", (vm.originalSubjectDetail ?: subject).resourceDetectors, activeResource, { it.name }) {
+        val pos = livePositionMs()
         close()
-        vm.selectLanguageResource(it)
+        vm.selectLanguageResource(it, livePositionMs = pos)
     }
 }
 

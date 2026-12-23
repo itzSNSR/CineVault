@@ -67,7 +67,9 @@ data class ResourceDetector(
 @JsonClass(generateAdapter = true)
 data class PlayInfo(
     val streamList: List<StreamItem> = emptyList(),
-    val subTitleList: List<SubtitleItem> = emptyList()
+    val subTitleList: List<SubtitleItem> = emptyList(),
+    @Transient val castleAudio: com.example.data.castle.CastleAudio? = null,
+    @Transient val castlePlaylists: Map<String, ByteArray> = emptyMap()
 )
 
 @JsonClass(generateAdapter = true)
@@ -257,12 +259,7 @@ class MovieSubjectAdapter {
         } else if (hpMap is String && hpMap.isNotBlank()) {
             backdropUrl = hpMap
         }
-        if (backdropUrl.isNullOrBlank()) {
-            val coverMap = item["cover"] ?: item["poster"]
-            if (coverMap is Map<*, *>) {
-                backdropUrl = coverMap["url"]?.toString() ?: coverMap["webpUrl"]?.toString()
-            }
-        }
+        // Keep backdrop null when no dedicated landscape backdrop exists so UI knows artwork is portrait-only.
         if (backdropUrl != null && backdropUrl.startsWith("//")) {
             backdropUrl = "https:$backdropUrl"
         }

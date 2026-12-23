@@ -14,6 +14,9 @@
 }
 -keep class * extends com.squareup.moshi.JsonAdapter { *; }
 -keep class com.example.data.model.*JsonAdapter { *; }
+-keep class com.example.data.network.GetListRequest { *; }
+-keep class com.example.data.network.*JsonAdapter { *; }
+-keep @com.squareup.moshi.JsonClass class * { *; }
 
 # 2. Room Database & Local Cache
 -keep class com.example.data.local.** { *; }

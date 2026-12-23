@@ -89,7 +89,11 @@ internal suspend fun PointerInputScope.progressiveTapGestures(
 
 /** Groups from the prepared media item, including adaptive stream audio and embedded captions. */
 @Composable
-internal fun StreamTracks(player: ExoPlayer, type: Int, onSelect: (String?) -> Unit = {}) {
+internal fun StreamTracks(
+    player: ExoPlayer, type: Int, onSelect: (String?) -> Unit = {},
+    localAudioLabels: Map<Int, String> = emptyMap(),
+    castleAudio: com.example.data.castle.CastleAudio? = null
+) {
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -101,13 +105,26 @@ internal fun StreamTracks(player: ExoPlayer, type: Int, onSelect: (String?) -> U
     val groups = tracks.groups.filter { it.type == type }
     if (groups.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        groups.forEach { group ->
+        groups.forEachIndexed { groupIndex, group ->
             items(group.length) { index ->
                 val format = group.getTrackFormat(index)
                 if (!group.isTrackSupported(index) || format.id?.startsWith("cv-sub-") == true) return@items
-                val language = format.language
-                val label = format.label ?: language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }
-                    ?: (if (type == C.TRACK_TYPE_AUDIO) "Audio" else "Captions") + " ${index + 1}"
+                // Castle source changes go through the resolver. Keep alternate channel layouts
+                // for the active language accessible without a competing language selector.
+                if (castleAudio != null && !group.isTrackSelected(index)) {
+                    val tag = com.example.data.castle.audioTag(format.language)
+                        ?: com.example.data.castle.audioTag(format.label)
+                    if (tag == null || tag != castleAudio.language) return@items
+                }
+                // MergingMediaSource prefixes each child group ID with its source number.
+                val child = group.mediaTrackGroup.id.substringBefore(':').toIntOrNull()
+                val localName = child?.let { localAudioLabels[it] }
+                val language = format.language?.takeUnless { it == "und" }
+                    ?: com.example.util.SubtitlePreference.languageTag(localName)
+                val number = groups.take(groupIndex).sumOf { it.length } + index + 1
+                val label = format.label?.takeIf { it.isNotBlank() }
+                    ?: language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }?.takeIf { it.isNotBlank() }
+                    ?: (if (type == C.TRACK_TYPE_AUDIO) "Audio" else "Captions") + " $number"
                 FilterChip(selected = group.isTrackSelected(index), onClick = {
                     onSelect(language)
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()

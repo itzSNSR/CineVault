@@ -58,6 +58,12 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
                 .put("speed", ((bytes - lastBytes).coerceAtLeast(0) * 1000 / elapsed.coerceAtLeast(1)))
                 .put("touched", System.currentTimeMillis())
         }
+        com.example.notifications.CineVaultNotifications.showDownloadProgress(
+            context = context,
+            jobId = id,
+            title = job.optString("title", "Downloading"),
+            percent = percent
+        )
         lastTick = now
         lastBytes = bytes
     }
@@ -182,6 +188,11 @@ internal class OfflineTransfer(private val context: Context, private val job: JS
             it.remove("url")
             it.remove("captions")
         }
+        com.example.notifications.CineVaultNotifications.showDownloadCompleted(
+            context = context,
+            jobId = id,
+            title = job.optString("title", "Download completed")
+        )
     }
 
     private fun playlist(response: Response): HlsPlaylist {

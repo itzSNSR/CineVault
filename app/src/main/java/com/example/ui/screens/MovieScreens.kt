@@ -12,7 +12,14 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -54,6 +61,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.local.FavoriteEntity
 import com.example.data.local.HistoryEntity
+import com.example.data.local.historyProvider
+import com.example.data.local.savedProvider
+import com.example.data.local.stripProviderPrefix
 import com.example.data.model.Episode
 import com.example.data.model.MovieSubject
 import com.example.data.model.StreamItem
@@ -61,16 +71,28 @@ import com.example.data.model.SubtitleItem
 import com.example.ui.components.BufferingMorphIndicator
 import com.example.ui.components.CineVaultMorphLoader
 import com.example.ui.components.CineVaultWordmark
+import com.example.ui.components.GlassDensity
 import com.example.ui.components.LiquidDots
+import com.example.ui.components.LiquidFilterChip
 import com.example.ui.components.LiquidGlassButton
 import com.example.ui.components.LiquidGlassSecondaryButton
 import com.example.ui.components.LiquidGlassSurfaceButton
 import com.example.ui.components.EpisodeSearchField
 import com.example.ui.components.liquidGlass
+import com.example.seasonal.ChristmasGreetingDialog
+import com.example.seasonal.SeasonalBrandLogo
+import com.example.seasonal.SeasonalFeatureController
+import com.example.seasonal.SeasonalNavSanta
+import com.example.seasonal.SeasonalSnowLayer
 import com.example.ui.glass.CineBackdrop
+import com.example.ui.glass.CineGlassHighlight
+import com.example.ui.glass.CineGlassShadow
 import com.example.ui.glass.LocalGlassBackdrop
+import com.example.ui.glass.LocalGlassTier
 import com.example.ui.glass.cineBackdropLayer
+import com.example.ui.glass.drawCineGlass
 import com.example.ui.glass.rememberCineLayerBackdrop
+import androidx.compose.ui.unit.DpOffset
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.util.EpisodeSearch
@@ -211,18 +233,61 @@ internal fun ProviderSwitchCapsule(
     val active = homeProviderChips.firstOrNull { it.id == viewModel.activeProvider }
         ?: homeProviderChips.first()
 
+    val flatStyle = Appearance.isMinimal || Appearance.isLegacy
+    val pillShape = if (Appearance.isLegacy) RoundedCornerShape(8.dp) else CircleShape
+    val dark = Appearance.resolvedDark
+    val tier = LocalGlassTier.current
+    val providerTint = if (dark) {
+        Color(0xFF171821).copy(alpha = GlassDensity.PROVIDER_DARK)
+    } else {
+        Color.White.copy(alpha = GlassDensity.PROVIDER_LIGHT)
+    }
     Box {
-        LiquidGlassSurfaceButton(
-            onClick = { expanded = true },
-            backdrop = backdrop,
-            shape = CircleShape,
-            tint = Color.Unspecified,
-            horizontalPadding = 12.dp,
-            verticalPadding = 7.dp,
-            blurRadius = 3.dp,
-            magnification = 0.08f,
-            refractionHeight = 10.dp,
-            refractionAmount = 14.dp
+        Row(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 36.dp)
+                .then(
+                    if (flatStyle) {
+                        Modifier
+                            .clip(pillShape)
+                            .background(Appearance.palette.surfaceElevated)
+                            .border(0.75.dp, Appearance.palette.outline.copy(alpha = 0.7f), pillShape)
+                    } else {
+                        Modifier.drawCineGlass(
+                            backdrop = backdrop,
+                            shape = { CircleShape },
+                            tier = tier,
+                            effects = { d ->
+                                with(d) {
+                                    blurRadiusPx = 4.dp.toPx()
+                                    refractionHeightPx = 9.dp.toPx()
+                                    refractionAmountPx = 11.dp.toPx()
+                                    depthEffect = true
+                                    magnification = 0.03f
+                                    saturation = 1.06f
+                                }
+                            },
+                            highlight = {
+                                CineGlassHighlight(
+                                    width = 0.85.dp,
+                                    blurRadius = 0.35.dp,
+                                    alpha = if (dark) 0.48f else 0.68f,
+                                    color = Color.White.copy(alpha = if (dark) 0.24f else 0.52f),
+                                    angleDegrees = 90f,
+                                    falloff = 1.8f
+                                )
+                            },
+                            shadow = null,
+                            onDrawSurface = { drawRect(providerTint) },
+                            fallbackSurfaceColor = providerTint.copy(alpha = if (dark) 0.72f else 0.82f),
+                            fallbackBorderColor = if (dark) Color.White.copy(alpha = 0.16f) else Appearance.palette.outline
+                        )
+                    }
+                )
+                .clip(pillShape)
+                .clickable { expanded = true }
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 painter = painterResource(active.iconRes),
@@ -295,6 +360,204 @@ internal fun ProviderSwitchCapsule(
                     }
                 )
             }
+        }
+    }
+}
+
+/**
+ * Independent Music catalog selector.
+ * Never shows MovieBox or cinema providers inside CineMusic mode.
+ */
+@Composable
+internal fun MusicCatalogSwitchCapsule(
+    musicViewModel: com.example.ui.viewmodel.MusicViewModel,
+    backdrop: CineBackdrop = LocalGlassBackdrop.current
+) {
+    val context = LocalContext.current
+    var expanded by remember { mutableStateOf(false) }
+    val active = com.example.music.MusicPreferences.catalogChoice
+    val flatStyle = Appearance.isMinimal || Appearance.isLegacy
+    val pillShape = if (Appearance.isLegacy) RoundedCornerShape(8.dp) else CircleShape
+    val dark = Appearance.resolvedDark
+    val tier = LocalGlassTier.current
+    val tint = if (dark) {
+        Color(0xFF171821).copy(alpha = GlassDensity.PROVIDER_DARK)
+    } else {
+        Color.White.copy(alpha = GlassDensity.PROVIDER_LIGHT)
+    }
+
+    Box {
+        Row(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 36.dp)
+                .then(
+                    if (flatStyle) {
+                        Modifier
+                            .clip(pillShape)
+                            .background(Appearance.palette.surfaceElevated)
+                            .border(0.75.dp, Appearance.palette.outline.copy(alpha = 0.7f), pillShape)
+                    } else {
+                        Modifier.drawCineGlass(
+                            backdrop = backdrop,
+                            shape = { CircleShape },
+                            tier = tier,
+                            effects = { d ->
+                                with(d) {
+                                    blurRadiusPx = 4.dp.toPx()
+                                    refractionHeightPx = 9.dp.toPx()
+                                    refractionAmountPx = 11.dp.toPx()
+                                    depthEffect = true
+                                    magnification = 0.03f
+                                    saturation = 1.06f
+                                }
+                            },
+                            highlight = {
+                                CineGlassHighlight(
+                                    width = 0.85.dp,
+                                    blurRadius = 0.35.dp,
+                                    alpha = if (dark) 0.48f else 0.68f,
+                                    color = Color.White.copy(alpha = if (dark) 0.24f else 0.52f),
+                                    angleDegrees = 90f,
+                                    falloff = 1.8f
+                                )
+                            },
+                            shadow = null,
+                            onDrawSurface = { drawRect(tint) },
+                            fallbackSurfaceColor = tint.copy(alpha = if (dark) 0.72f else 0.82f),
+                            fallbackBorderColor = if (dark) Color.White.copy(alpha = 0.16f) else Appearance.palette.outline
+                        )
+                    }
+                )
+                .clip(pillShape)
+                .clickable { expanded = true }
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (active == com.example.data.model.MusicCatalogChoice.OFFLINE) "Offline" else "Sources",
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Select music sources",
+                tint = TextSecondary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(if (Appearance.isLegacy) 6.dp else 14.dp),
+            containerColor = Appearance.palette.surface.copy(alpha = 0.96f),
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp
+        ) {
+            val isOffline = active == com.example.data.model.MusicCatalogChoice.OFFLINE
+            listOf(
+                Triple(com.example.data.model.MusicSource.JIOSAAVN, "Playback & downloads", com.example.R.drawable.ic_music_jiosaavn),
+                Triple(com.example.data.model.MusicSource.YTMUSIC, "Discovery, search & fallback", com.example.R.drawable.ic_music_ytmusic)
+            ).forEach { (source, subtitle, logoRes) ->
+                val checked = !isOffline && com.example.music.MusicPreferences.isSourceEnabled(source)
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.widthIn(min = 232.dp)) {
+                            androidx.compose.foundation.Image(
+                                painter = painterResource(logoRes),
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(if (Appearance.isLegacy) 4.dp else 7.dp))
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = source.displayName,
+                                    color = if (checked) TextPrimary else TextSecondary,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                Text(
+                                    if (isOffline) "Offline mode is on" else subtitle,
+                                    color = TextSecondary.copy(alpha = 0.88f),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(if (checked) AccentContent else Color.Transparent)
+                                    .border(1.5.dp, if (checked) AccentContent else TextSecondary.copy(alpha = 0.7f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (checked) {
+                                    Icon(Icons.Filled.Check, contentDescription = "Enabled", tint = Appearance.onAccent, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                    },
+                    onClick = {
+                        val next = !checked
+                        com.example.music.MusicPreferences.setSourceEnabled(source, next)
+                        musicViewModel.loadHomeIfNeeded(force = true)
+                    }
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .height(1.dp)
+                    .background(Appearance.palette.outline.copy(alpha = 0.4f))
+            )
+            DropdownMenuItem(
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.widthIn(min = 232.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(if (Appearance.isLegacy) 4.dp else 7.dp))
+                                .background(Appearance.palette.surfaceElevated),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.WifiOff, contentDescription = null, tint = if (isOffline) AccentContent else TextSecondary, modifier = Modifier.size(17.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Offline Only",
+                                color = if (isOffline) TextPrimary else TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = if (isOffline) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text("Use downloaded music", color = TextSecondary.copy(alpha = 0.88f), fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(if (isOffline) AccentContent else Color.Transparent)
+                                .border(1.5.dp, if (isOffline) AccentContent else TextSecondary.copy(alpha = 0.7f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isOffline) {
+                                Icon(Icons.Filled.Check, contentDescription = "Active", tint = Appearance.onAccent, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                },
+                onClick = {
+                    expanded = false
+                    com.example.music.MusicPreferences.setOfflineOnly(!isOffline)
+                    musicViewModel.loadHomeIfNeeded(force = true)
+                }
+            )
         }
     }
 }
@@ -655,9 +918,10 @@ fun PrivacyWarningDialog(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth(0.9f)
                 .wrapContentHeight(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1C1D22)),
-            elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+            shape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 20.dp),
+            colors = CardDefaults.cardColors(containerColor = Appearance.palette.surface),
+            border = androidx.compose.foundation.BorderStroke(0.75.dp, Appearance.palette.outline.copy(alpha = 0.7f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -676,7 +940,7 @@ fun PrivacyWarningDialog(onDismiss: () -> Unit) {
 
                 Text(
                     text = "Important notice",
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
@@ -686,7 +950,7 @@ fun PrivacyWarningDialog(onDismiss: () -> Unit) {
 
                 Text(
                     text = "CineVault uses third-party services for your history, watchlist and profile sync. For your safety, please use a secondary email address \u2014 or use the app without signing in.",
-                    color = Color(0xFFA6A6B0),
+                    color = TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                     textAlign = TextAlign.Center
@@ -728,9 +992,10 @@ fun TelegramJoinDialog(
             modifier = Modifier
                 .fillMaxWidth(0.86f)
                 .wrapContentHeight(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1C1D22)),
-            elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
+            shape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 20.dp),
+            colors = CardDefaults.cardColors(containerColor = Appearance.palette.surface),
+            border = androidx.compose.foundation.BorderStroke(0.75.dp, Appearance.palette.outline.copy(alpha = 0.7f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -753,12 +1018,12 @@ fun TelegramJoinDialog(
                 Text(
                     text = buildAnnotatedString {
                         append("Cine")
-                        withStyle(SpanStyle(color = Color(0xFFFF2A6D))) {
+                        withStyle(SpanStyle(color = AccentContent)) {
                             append("Vault")
                         }
                         append(" Community")
                     },
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
@@ -769,7 +1034,7 @@ fun TelegramJoinDialog(
                 // Subtitle / Description
                 Text(
                     text = "Join the CineVault community \u2014 get early access, request titles, and hear about new features first.",
-                    color = Color(0xFFA6A6B0),
+                    color = TextSecondary,
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     textAlign = TextAlign.Center
@@ -1206,10 +1471,36 @@ fun AppUpdateDialog(
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MainContent(viewModel: MovieViewModel) {
-    var activeTab by rememberSaveable { mutableStateOf("home") } // home, search, watchlist, history, account
+    val musicViewModel: com.example.ui.viewmodel.MusicViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val entertainmentMode = com.example.music.EntertainmentModeStore.current
+    val isMusicMode = entertainmentMode == com.example.music.EntertainmentMode.MUSIC
+
+    var cinemaTab by rememberSaveable { mutableStateOf("home") }
+    var cinemaPrevTab by rememberSaveable { mutableStateOf("home") }
+    var cinemaParentTab by rememberSaveable { mutableStateOf("library") }
+    var musicTab by rememberSaveable { mutableStateOf("home") }
+    var musicPrevTab by rememberSaveable { mutableStateOf("home") }
+    var musicParentTab by rememberSaveable { mutableStateOf("library") }
+    var showMusicFullPlayer by rememberSaveable { mutableStateOf(false) }
+    var showMusicEq by rememberSaveable { mutableStateOf(false) }
+    var showMusicKaraoke by rememberSaveable { mutableStateOf(false) }
+    var showMusicHiddenSongs by rememberSaveable { mutableStateOf(false) }
+    var showMusicPersonalization by rememberSaveable { mutableStateOf(false) }
+    var showMusicSettings by rememberSaveable { mutableStateOf(false) }
+
+    val activeTab = if (isMusicMode) musicTab else cinemaTab
+    fun setActiveTab(next: String) {
+        if (isMusicMode) {
+            if (next == "search" && musicTab != "search") musicPrevTab = musicTab
+            musicTab = next
+        } else {
+            if (next == "search" && cinemaTab != "search") cinemaPrevTab = cinemaTab
+            cinemaTab = next
+        }
+    }
+
     val updateInfo = viewModel.availableUpdateInfo
     val isForceUpdateActive = updateInfo?.isForceUpdate == true
-    var forceUpdateAllowDownloadsOnly by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("app_settings_prefs", android.content.Context.MODE_PRIVATE) }
@@ -1217,25 +1508,58 @@ fun MainContent(viewModel: MovieViewModel) {
     val cooldownPeriodMillis = 168L * 60 * 60 * 1000 // 168 hours (7 days)
     val shouldPromptTelegram = remember { (System.currentTimeMillis() - lastShownMillis) >= cooldownPeriodMillis }
     var showTelegramDialog by rememberSaveable { mutableStateOf(shouldPromptTelegram) }
-    val privacyWarningAlreadyShown = remember { prefs.getBoolean("privacy_warning_shown", false) }
-    var showPrivacyWarning by rememberSaveable { mutableStateOf(!privacyWarningAlreadyShown) }
     var lastBackPressTime by remember { mutableStateOf(0L) }
 
-    var parentTab by rememberSaveable { mutableStateOf("library") }
     var replaySequence by rememberSaveable { mutableIntStateOf(0) }
     var replayTerm by rememberSaveable { mutableStateOf("") }
     var ottPlatform by rememberSaveable { mutableStateOf("") }
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    fun back() {
-        activeTab = when (activeTab) {
-            "manage_categories" -> "settings"
-            "history", "watchlist" -> parentTab
-            "settings", "ott_search" -> "library"
-            "livetv" -> parentTab
-            else -> "home"
+
+    val musicCurrentTrack by com.example.music.MusicPlayerController.currentTrack.collectAsState()
+    val miniPlayerHidden by com.example.music.MusicPlayerController.miniPlayerHidden.collectAsState()
+    val musicFallbackNotice by com.example.music.MusicDownloadEngine.fallbackNotice.collectAsState()
+
+    LaunchedEffect(musicFallbackNotice) {
+        val msg = musicFallbackNotice
+        if (!msg.isNullOrBlank()) {
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            com.example.music.MusicDownloadEngine.consumeFallbackNotice()
         }
     }
-    BackHandler(enabled = activeTab != "home") { back() }
+
+    fun back() {
+        if (isMusicMode) {
+            musicTab = when (musicTab) {
+                "search" -> musicPrevTab.ifBlank { "home" }
+                "manage_categories", "customize_home", "notifications" -> "settings"
+                "settings" -> musicParentTab
+                else -> "home"
+            }
+        } else {
+            cinemaTab = when (cinemaTab) {
+                "search" -> cinemaPrevTab.ifBlank { "home" }
+                "manage_categories", "customize_home", "notifications" -> "settings"
+                "history", "watchlist", "favorites" -> cinemaParentTab
+                "settings" -> cinemaParentTab
+                "ott_search" -> "library"
+                "livetv" -> cinemaParentTab
+                else -> "home"
+            }
+        }
+    }
+    BackHandler(
+        enabled = activeTab != "home" &&
+            !showMusicFullPlayer &&
+            !showMusicEq &&
+            !showMusicKaraoke &&
+            !showMusicHiddenSongs &&
+            !showMusicPersonalization &&
+            !showMusicSettings &&
+            musicViewModel.selectedArtist == null &&
+            musicViewModel.selectedPlaylist == null
+    ) {
+        back()
+    }
 
     // Cancel loading stream links on back
     BackHandler(enabled = viewModel.isPlaybackLoading) {
@@ -1245,6 +1569,9 @@ fun MainContent(viewModel: MovieViewModel) {
     // Double-tap back on home screen to exit app safely
     BackHandler(
         enabled = activeTab == "home" &&
+            !showMusicFullPlayer &&
+            musicViewModel.selectedArtist == null &&
+            musicViewModel.selectedPlaylist == null &&
             viewModel.selectedSubject == null &&
             viewModel.playInfo == null &&
             viewModel.playingDownloadedFile == null &&
@@ -1259,11 +1586,53 @@ fun MainContent(viewModel: MovieViewModel) {
         }
     }
 
+    // Audio coordination: starting Cinema video or Live TV pauses active music/radio
+    // without auto-restarting it on Back. Mode switching alone never pauses audio.
+    LaunchedEffect(viewModel.playInfo != null, viewModel.playingDownloadedFile != null, viewModel.isLiveTvPlaying) {
+        if (viewModel.playInfo != null || viewModel.playingDownloadedFile != null || viewModel.isLiveTvPlaying) {
+            com.example.music.MusicPlayerController.pauseForCinemaPlayback()
+        }
+    }
+
     val contentBackdrop = rememberCineLayerBackdrop()
     val screenBgBackdrop = rememberCineLayerBackdrop()
-    val showBottomNav = viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying
-    val showHomeTopBar = activeTab == "home" && viewModel.selectedSubject == null && viewModel.playInfo == null && viewModel.playingDownloadedFile == null
+    val homeListState = rememberLazyListState()
+    val musicHomeListState = rememberLazyListState()
+    val homeScrolled by remember(isMusicMode) {
+        derivedStateOf {
+            val st = if (isMusicMode) musicHomeListState else homeListState
+            st.firstVisibleItemIndex > 0 || st.firstVisibleItemScrollOffset > 12
+        }
+    }
+    val playbackActive = viewModel.playInfo != null ||
+        viewModel.playingDownloadedFile != null ||
+        viewModel.isLiveTvPlaying ||
+        viewModel.isPlaybackLoading
+    val inMusicSubOverlay = showMusicEq || showMusicKaraoke || showMusicSettings || showMusicHiddenSongs || showMusicPersonalization
+    val inMusicOverlay = isMusicMode && (musicViewModel.selectedArtist != null || musicViewModel.selectedPlaylist != null)
+    val showBottomNav = !playbackActive && !showMusicFullPlayer && !inMusicSubOverlay &&
+        activeTab !in listOf("manage_categories", "customize_home", "notifications")
+    val showHomeTopBar = activeTab == "home" && viewModel.selectedSubject == null && !playbackActive && !showMusicFullPlayer && !inMusicOverlay && !inMusicSubOverlay
+    val flatStyle = Appearance.isMinimal || Appearance.isLegacy
+    val showLiquidSearchDock = showBottomNav && !flatStyle && activeTab == "search" && !inMusicOverlay
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val miniPlayerVisible = musicCurrentTrack != null &&
+        !miniPlayerHidden &&
+        !playbackActive &&
+        !showMusicFullPlayer &&
+        !inMusicSubOverlay &&
+        viewModel.selectedSubject == null &&
+        activeTab !in listOf("manage_categories", "customize_home", "notifications") &&
+        !(activeTab == "search" && imeVisible)
+    val musicBottomPad = when {
+        showMusicFullPlayer -> 24.dp
+        miniPlayerVisible -> 168.dp
+        else -> 98.dp
+    }
 
+    // Single layout owner: LiquidSearchDock applies WindowInsets.ime.union(navigationBars)
+    // once; the root must NOT consumeWindowInsets(WindowInsets.ime) or descendants get 0px.
     Box(modifier = Modifier.fillMaxSize()) {
         // Non-recursive static background layer for buttons/chips inside tabs.
         Box(
@@ -1273,7 +1642,7 @@ fun MainContent(viewModel: MovieViewModel) {
                 .cineVaultScreenBackground()
         )
 
-        // Full-bleed content layer recorded for the floating bottom glass capsule and provider selector.
+        // Full-bleed content layer recorded for floating glass bars.
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1284,91 +1653,453 @@ fun MainContent(viewModel: MovieViewModel) {
                 )
         ) {
             CompositionLocalProvider(LocalGlassBackdrop provides screenBgBackdrop) {
-                holder.SaveableStateProvider(activeTab) {
-                    when (activeTab) {
-                        "home" -> HomeScreen(viewModel)
-                        "search" -> key(replaySequence) { SearchScreen(viewModel, replayTerm) }
-                        "livetv" -> key(replaySequence) { LiveTvScreen(viewModel, replayTerm) }
-                        "ott_search" -> com.example.data.network.TmdbOttService.allPlatforms.firstOrNull { it.name == ottPlatform }?.let {
-                            OttHubScreen(it, viewModel, onBack = { back() }, initialQuery = replayTerm)
+                holder.SaveableStateProvider("${entertainmentMode.id}:$activeTab") {
+                    if (isMusicMode) {
+                        when (activeTab) {
+                            "home" -> com.example.ui.music.MusicHomeScreen(
+                                viewModel = musicViewModel,
+                                bottomPadding = musicBottomPad,
+                                listState = musicHomeListState,
+                                onOpenFullPlayer = { showMusicFullPlayer = true },
+                                onOpenKaraoke = { showMusicKaraoke = true },
+                                onOpenEqualizer = { showMusicEq = true },
+                                onOpenDownloads = { setActiveTab("download") }
+                            )
+                            "search" -> com.example.ui.music.MusicSearchScreen(
+                                viewModel = musicViewModel,
+                                bottomPadding = if (showLiquidSearchDock && imeVisible) 88.dp else if (flatStyle && imeVisible) 16.dp else musicBottomPad,
+                                useInlineSearchField = flatStyle,
+                                onOpenFullPlayer = { showMusicFullPlayer = true },
+                                onOpenKaraoke = { showMusicKaraoke = true },
+                                onOpenEqualizer = { showMusicEq = true }
+                            )
+                            "radio" -> com.example.ui.music.RadioScreen(
+                                viewModel = musicViewModel,
+                                bottomPadding = musicBottomPad
+                            )
+                            "download" -> com.example.ui.music.MusicDownloadsScreen(
+                                viewModel = musicViewModel,
+                                bottomPadding = musicBottomPad,
+                                onBrowseMusic = { setActiveTab("home") }
+                            )
+                            "library" -> com.example.ui.music.MusicLibraryScreen(
+                                viewModel = musicViewModel,
+                                bottomPadding = musicBottomPad,
+                                onOpenFullPlayer = { showMusicFullPlayer = true },
+                                onOpenKaraoke = { showMusicKaraoke = true },
+                                onOpenEqualizer = { showMusicEq = true },
+                                onBrowseMusic = { setActiveTab("home") },
+                                onOpenRadio = { setActiveTab("radio") }
+                            )
+                            "settings" -> com.example.ui.music.MusicSettingsSubScreen(
+                                onBack = { back() },
+                                onOpenEqualizer = { showMusicEq = true },
+                                onOpenKaraoke = { showMusicKaraoke = true },
+                                onOpenHiddenSongs = { showMusicHiddenSongs = true },
+                                onOpenNotifications = { setActiveTab("notifications") },
+                                onOpenPersonalization = { showMusicPersonalization = true },
+                                isRootTab = true,
+                                bottomPadding = musicBottomPad
+                            )
+                            "manage_categories" -> ManageCategoriesScreen(viewModel, onBack = { back() })
+                            "customize_home" -> CustomizeHomeScreen(viewModel, onBack = { back() })
+                            "notifications" -> NotificationsSettingsScreen(onBack = { back() })
                         }
-                        "library" -> LibraryScreen(viewModel, { parentTab = "library"; activeTab = it }) { entry ->
-                            replaySequence++
-                            replayTerm = entry.term
-                            viewModel.rememberSearch(entry.source, entry.term)
-                            when {
-                                entry.source == "Live TV" -> activeTab = "livetv"
-                                entry.source.startsWith("OTT / ") -> { ottPlatform = entry.source.removePrefix("OTT / "); activeTab = "ott_search" }
-                                else -> { viewModel.switchProvider(entry.source); activeTab = "search" }
+                    } else {
+                        when (activeTab) {
+                            "home" -> HomeScreen(
+                                viewModel = viewModel,
+                                listState = homeListState,
+                                onCustomizeHome = { cinemaParentTab = "home"; cinemaTab = "customize_home" }
+                            )
+                            "search" -> key(replaySequence) {
+                                SearchScreen(
+                                    viewModel = viewModel,
+                                    initialQuery = replayTerm,
+                                    useExternalQueryBar = !flatStyle
+                                )
                             }
+                            "livetv" -> key(replaySequence) { LiveTvScreen(viewModel, replayTerm) }
+                            "ott_search" -> com.example.data.network.TmdbOttService.allPlatforms.firstOrNull { it.name == ottPlatform }?.let {
+                                OttHubScreen(it, viewModel, onBack = { back() }, initialQuery = replayTerm)
+                            }
+                            "library" -> LibraryScreen(viewModel, { cinemaParentTab = "library"; cinemaTab = it }) { entry ->
+                                replaySequence++
+                                replayTerm = entry.term
+                                viewModel.rememberSearch(entry.source, entry.term)
+                                when {
+                                    entry.source == "Live TV" -> cinemaTab = "livetv"
+                                    entry.source.startsWith("OTT / ") -> { ottPlatform = entry.source.removePrefix("OTT / "); cinemaTab = "ott_search" }
+                                    else -> { viewModel.switchProvider(entry.source); cinemaTab = "search" }
+                                }
+                            }
+                            "watchlist" -> WatchlistScreen(viewModel, onBack = { back() })
+                            "favorites" -> FavoritesScreen(viewModel, onBack = { back() })
+                            "download" -> DownloadScreen(viewModel = viewModel, onExploreContent = { cinemaTab = "home" })
+                            "settings" -> SettingsScreen(
+                                viewModel,
+                                onBack = { back() },
+                                onNavigateToHistory = { cinemaParentTab = "settings"; cinemaTab = "history" },
+                                onNavigateToWatchlist = { cinemaParentTab = "settings"; cinemaTab = "watchlist" },
+                                onNavigateToManageCategories = { cinemaTab = "manage_categories" },
+                                onNavigateToCustomizeHome = { cinemaTab = "customize_home" },
+                                onNavigateToNotifications = { cinemaTab = "notifications" },
+                                onNavigateToMusicSettings = { showMusicSettings = true }
+                            )
+                            "manage_categories" -> ManageCategoriesScreen(viewModel, onBack = { back() })
+                            "customize_home" -> CustomizeHomeScreen(viewModel, onBack = { back() })
+                            "notifications" -> NotificationsSettingsScreen(onBack = { back() })
+                            "history" -> HistoryScreen(viewModel, onBack = { back() })
                         }
-                        "watchlist" -> WatchlistScreen(
-                            viewModel,
-                            onBack = { back() }
+                    }
+                }
+            }
+
+            // Issue 42: Artist / Album / Playlist overlays sit INSIDE contentBackdrop so floating
+            // glass bars refract the active overlay page instead of stale underlying tabs.
+            if (isMusicMode && !showMusicFullPlayer && !inMusicSubOverlay) {
+                val openArtist = musicViewModel.selectedArtist
+                val openPlaylist = musicViewModel.selectedPlaylist
+                if (openArtist != null) {
+                    com.example.ui.music.MusicArtistDetailScreen(
+                        artist = openArtist,
+                        viewModel = musicViewModel,
+                        bottomPadding = musicBottomPad,
+                        onBack = { musicViewModel.closeArtist() },
+                        onOpenFullPlayer = { showMusicFullPlayer = true },
+                        onOpenKaraoke = { showMusicKaraoke = true },
+                        onOpenEqualizer = { showMusicEq = true }
+                    )
+                } else if (openPlaylist != null) {
+                    com.example.ui.music.MusicAlbumPlaylistDetailScreen(
+                        playlist = openPlaylist,
+                        viewModel = musicViewModel,
+                        bottomPadding = musicBottomPad,
+                        onBack = { musicViewModel.closePlaylist() },
+                        onOpenFullPlayer = { showMusicFullPlayer = true },
+                        onOpenKaraoke = { showMusicKaraoke = true },
+                        onOpenEqualizer = { showMusicEq = true }
+                    )
+                }
+            }
+        }
+
+        // Adaptive floating Home header with two-way [Movie | Music] segmented switch (Issue 35).
+        if (showHomeTopBar) {
+            val flatHeader = Appearance.isMinimal || Appearance.isLegacy
+            val palette = Appearance.palette
+            val dark = Appearance.resolvedDark
+            val tier = LocalGlassTier.current
+            if (flatHeader) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(palette.surface)
+                        .statusBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        com.example.music.ModeHeaderWithSwapPill(
+                            mode = entertainmentMode,
+                            onSelectMode = { com.example.music.EntertainmentModeStore.setMode(context, it) },
+                            fontSize = 23.sp
                         )
-                        "download" -> DownloadScreen(viewModel)
-                        "settings" -> SettingsScreen(
-                            viewModel,
-                            onNavigateToHistory = { parentTab = "settings"; activeTab = "history" },
-                            onNavigateToWatchlist = { parentTab = "settings"; activeTab = "watchlist" },
-                            onNavigateToManageCategories = { activeTab = "manage_categories" }
+                        Spacer(Modifier.weight(1f))
+                        if (isMusicMode) {
+                            MusicCatalogSwitchCapsule(musicViewModel, backdrop = contentBackdrop)
+                        } else {
+                            ProviderSwitchCapsule(viewModel, backdrop = contentBackdrop)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(palette.outline)
+                    )
+                }
+            } else {
+                val headerShape = RoundedCornerShape(23.dp)
+                val headerTint = if (homeScrolled) {
+                    if (dark) Color(0xFF12131A).copy(alpha = GlassDensity.HEADER_SCROLLED_DARK)
+                    else Color(0xFFFFFFFF).copy(alpha = GlassDensity.HEADER_SCROLLED_LIGHT)
+                } else {
+                    if (dark) Color(0xFF12131A).copy(alpha = GlassDensity.HEADER_DARK)
+                    else Color(0xFFFFFFFF).copy(alpha = GlassDensity.HEADER_LIGHT)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .height(46.dp)
+                        .drawCineGlass(
+                            backdrop = contentBackdrop,
+                            shape = { headerShape },
+                            tier = tier,
+                            effects = { d ->
+                                with(d) {
+                                    blurRadiusPx = (if (homeScrolled) 9.dp else 5.dp).toPx()
+                                    refractionHeightPx = 12.dp.toPx()
+                                    refractionAmountPx = 14.dp.toPx()
+                                    depthEffect = true
+                                    magnification = 0.03f
+                                    saturation = if (dark) 1.14f else 1.08f
+                                }
+                            },
+                            highlight = {
+                                CineGlassHighlight(
+                                    width = 0.9.dp,
+                                    blurRadius = 0.45.dp,
+                                    alpha = if (dark) 0.60f else 0.80f,
+                                    color = Color.White.copy(alpha = if (dark) 0.26f else 0.55f),
+                                    angleDegrees = 90f,
+                                    falloff = 1.7f
+                                )
+                            },
+                            shadow = {
+                                CineGlassShadow(
+                                    radius = if (homeScrolled) 10.dp else 6.dp,
+                                    offset = DpOffset(0.dp, if (homeScrolled) 3.dp else 2.dp),
+                                    color = Color.Black.copy(
+                                        alpha = if (dark) {
+                                            if (homeScrolled) 0.28f else 0.16f
+                                        } else {
+                                            if (homeScrolled) 0.14f else 0.08f
+                                        }
+                                    )
+                                )
+                            },
+                            onDrawSurface = { drawRect(headerTint) },
+                            fallbackSurfaceColor = palette.surface,
+                            fallbackBorderColor = palette.outline
                         )
-                        "manage_categories" -> ManageCategoriesScreen(
-                            viewModel,
-                            onBack = { back() }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        com.example.music.ModeHeaderWithSwapPill(
+                            mode = entertainmentMode,
+                            onSelectMode = { com.example.music.EntertainmentModeStore.setMode(context, it) },
+                            fontSize = 22.sp
                         )
-                        "history" -> HistoryScreen(
-                            viewModel,
-                            onBack = { back() }
-                        )
+                        Spacer(Modifier.weight(1f))
+                        if (isMusicMode) {
+                            MusicCatalogSwitchCapsule(musicViewModel, backdrop = contentBackdrop)
+                        } else {
+                            ProviderSwitchCapsule(viewModel, backdrop = contentBackdrop)
+                        }
                     }
                 }
             }
         }
 
-        // Floating Home wordmark + native glass provider selector over the live hero artwork.
-        if (showHomeTopBar) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Appearance.palette.background.copy(alpha = if (Appearance.isMinimal) 0.96f else 0.72f),
-                                Appearance.palette.background.copy(alpha = if (Appearance.isMinimal) 0.0f else 0.28f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .statusBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CineVaultWordmark(fontSize = 27.sp)
-                    Spacer(Modifier.weight(1f))
-                    ProviderSwitchCapsule(viewModel, backdrop = contentBackdrop)
-                }
-            }
-        }
-
-        // Floating bottom glass capsule overlay (no rectangular bar background behind it).
-        if (showBottomNav) {
-            Box(
+        // Persistent floating mini-player + bottom dock / Liquid Search dock.
+        if (showBottomNav || miniPlayerVisible) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
             ) {
-                CapsuleNavigation(
-                    active = activeTab,
-                    restricted = isForceUpdateActive,
-                    backdrop = contentBackdrop,
-                    navigate = { replayTerm = ""; activeTab = it }
-                )
+                if (miniPlayerVisible) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        com.example.ui.music.MusicMiniPlayer(
+                            onExpand = { showMusicFullPlayer = true },
+                            backdrop = contentBackdrop,
+                            modifier = Modifier.padding(bottom = if (showBottomNav) 0.dp else 12.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .offset(y = (-24).dp)
+                        ) {
+                            SeasonalNavSanta(visible = !playbackActive)
+                        }
+                    }
+                    if (showBottomNav && flatStyle) {
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                if (showLiquidSearchDock) {
+                    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+                    val currentQuery = if (isMusicMode) musicViewModel.searchQuery else viewModel.searchQuery
+                    com.example.ui.components.LiquidSearchDock(
+                        query = currentQuery,
+                        placeholder = if (isMusicMode) "Search songs, artists, radio..." else "Search movies, series, anime...",
+                        onQueryChange = { next ->
+                            if (isMusicMode) musicViewModel.onSearchQueryChanged(next)
+                            else viewModel.onSearchQueryChanged(next)
+                        },
+                        onSubmit = {
+                            if (isMusicMode) musicViewModel.onSearchQueryChanged(currentQuery, immediate = true)
+                            else viewModel.submitSearch(currentQuery)
+                            focusManager.clearFocus()
+                        },
+                        onClear = {
+                            if (isMusicMode) musicViewModel.onSearchQueryChanged("")
+                            else viewModel.clearSearch()
+                        },
+                        onBackClick = {
+                            focusManager.clearFocus()
+                            back()
+                        },
+                        onHomeClick = {
+                            focusManager.clearFocus()
+                            if (isMusicMode) {
+                                musicViewModel.closeArtist()
+                                musicViewModel.closePlaylist()
+                                musicTab = "home"
+                            } else {
+                                cinemaTab = "home"
+                            }
+                        },
+                        backdrop = contentBackdrop
+                    )
+                } else if (showBottomNav) {
+                    CapsuleNavigation(
+                        active = activeTab,
+                        restricted = isForceUpdateActive,
+                        mode = entertainmentMode,
+                        backdrop = contentBackdrop,
+                        onSearchClick = {
+                            if (isMusicMode) {
+                                musicViewModel.closeArtist()
+                                musicViewModel.closePlaylist()
+                            }
+                            setActiveTab("search")
+                        },
+                        seasonalOverlay = { SeasonalNavSanta(visible = !playbackActive && !miniPlayerVisible) },
+                        navigate = { target ->
+                            replayTerm = ""
+                            if (isMusicMode) {
+                                musicViewModel.closeArtist()
+                                musicViewModel.closePlaylist()
+                                if (target == "settings") musicParentTab = musicTab
+                                setActiveTab(target)
+                            } else {
+                                if (target == "settings") cinemaParentTab = cinemaTab
+                                setActiveTab(target)
+                            }
+                        }
+                    )
+                }
             }
+        }
+
+        // Full music / radio player overlay (hides dock and mini-player).
+        AnimatedVisibility(
+            visible = showMusicFullPlayer,
+            enter = if (Appearance.animationsEnabled) slideInVertically(initialOffsetY = { it }, animationSpec = tween(260))
+                else androidx.compose.animation.EnterTransition.None,
+            exit = if (Appearance.animationsEnabled) slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240))
+                else androidx.compose.animation.ExitTransition.None
+        ) {
+            com.example.ui.music.MusicFullPlayerScreen(
+                viewModel = musicViewModel,
+                onCollapse = { showMusicFullPlayer = false },
+                onOpenEqualizer = { showMusicEq = true },
+                onOpenKaraoke = { showMusicKaraoke = true }
+            )
+        }
+
+        // Music Settings sub-screen overlay (fallback)
+        AnimatedVisibility(
+            visible = showMusicSettings,
+            enter = if (Appearance.animationsEnabled) slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(240))
+                else androidx.compose.animation.EnterTransition.None,
+            exit = if (Appearance.animationsEnabled) slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(220))
+                else androidx.compose.animation.ExitTransition.None
+        ) {
+            com.example.ui.music.MusicSettingsSubScreen(
+                onBack = { showMusicSettings = false },
+                onOpenEqualizer = { showMusicEq = true },
+                onOpenKaraoke = { showMusicSettings = false; showMusicKaraoke = true },
+                onOpenHiddenSongs = { showMusicHiddenSongs = true },
+                onOpenNotifications = { showMusicSettings = false; setActiveTab("notifications") },
+                onOpenPersonalization = { showMusicPersonalization = true }
+            )
+        }
+
+        // Issue 39: Hidden Songs screen (reached directly from Music Settings -> Hidden Songs)
+        AnimatedVisibility(
+            visible = showMusicHiddenSongs,
+            enter = if (Appearance.animationsEnabled) slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(240))
+                else androidx.compose.animation.EnterTransition.None,
+            exit = if (Appearance.animationsEnabled) slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(220))
+                else androidx.compose.animation.ExitTransition.None
+        ) {
+            com.example.ui.music.MusicHiddenSongsScreen(
+                onBack = { showMusicHiddenSongs = false }
+            )
+        }
+
+        // Shared Personalization overlay from Music Settings
+        AnimatedVisibility(
+            visible = showMusicPersonalization,
+            enter = if (Appearance.animationsEnabled) slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(240))
+                else androidx.compose.animation.EnterTransition.None,
+            exit = if (Appearance.animationsEnabled) slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(220))
+                else androidx.compose.animation.ExitTransition.None
+        ) {
+            androidx.activity.compose.BackHandler { showMusicPersonalization = false }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .cineVaultScreenBackground()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { showMusicPersonalization = false }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    }
+                    Text("Personalization", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                    SettingsPersonalizationPage()
+                }
+            }
+        }
+
+        // Music 6-band Equalizer & effects overlay
+        AnimatedVisibility(
+            visible = showMusicEq,
+            enter = if (Appearance.animationsEnabled) slideInVertically(initialOffsetY = { it }, animationSpec = tween(240))
+                else androidx.compose.animation.EnterTransition.None,
+            exit = if (Appearance.animationsEnabled) slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220))
+                else androidx.compose.animation.ExitTransition.None
+        ) {
+            com.example.ui.music.MusicEqAndSoundScreen(
+                onBack = { showMusicEq = false }
+            )
+        }
+
+        // Universal Karaoke + Experimental Vocal Remover overlay
+        AnimatedVisibility(
+            visible = showMusicKaraoke,
+            enter = if (Appearance.animationsEnabled) slideInVertically(initialOffsetY = { it }, animationSpec = tween(240))
+                else androidx.compose.animation.EnterTransition.None,
+            exit = if (Appearance.animationsEnabled) slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220))
+                else androidx.compose.animation.ExitTransition.None
+        ) {
+            com.example.ui.music.MusicKaraokeScreen(
+                viewModel = musicViewModel,
+                onClose = { showMusicKaraoke = false }
+            )
         }
 
         // Detail screen slide-up overlay
@@ -1379,6 +2110,13 @@ fun MainContent(viewModel: MovieViewModel) {
         ) {
             DetailScreen(viewModel)
         }
+
+        // Seasonal snowfall: hidden during all playback, loading a stream and inside the music player.
+        SeasonalSnowLayer(
+            visible = !playbackActive && !showMusicFullPlayer && !showMusicKaraoke,
+            tabKey = activeTab,
+            modifier = Modifier.fillMaxSize()
+        )
 
         if (viewModel.playInfo != null || viewModel.isPlaybackLoading) {
             DisposableEffect(Unit) {
@@ -1409,7 +2147,7 @@ fun MainContent(viewModel: MovieViewModel) {
                 OfflinePlayerScreen(
                     fileToPlay = file,
                     viewModel = viewModel,
-                    onDismiss = { viewModel.playingDownloadedFile = null }
+                    onDismiss = { viewModel.playDownloadedFile(null) }
                 )
             }
         }
@@ -1465,7 +2203,7 @@ fun MainContent(viewModel: MovieViewModel) {
                             viewModel.cancelUpdateDownload()
                         },
                         onGoToDownloads = {
-                            activeTab = "download"
+                            setActiveTab("download")
                         }
                     )
                 }
@@ -1494,18 +2232,17 @@ fun MainContent(viewModel: MovieViewModel) {
             }
         }
 
-        // One-time third-party service warning on first launch
-        if (showPrivacyWarning && viewModel.playInfo == null && updateInfo == null) {
-            PrivacyWarningDialog(
-                onDismiss = {
-                    prefs.edit().putBoolean("privacy_warning_shown", true).apply()
-                    showPrivacyWarning = false
-                }
+        // Automatic once-only Christmas greeting on December 25 only.
+        if (SeasonalFeatureController.shouldShowGreetingToday && viewModel.playInfo == null && updateInfo == null) {
+            ChristmasGreetingDialog(
+                onDismiss = { SeasonalFeatureController.markGreetingShown(context) }
             )
         }
 
         // Telegram Channel Welcome Popup on App Open (168-hour cooldown)
-        if (showTelegramDialog && viewModel.playInfo == null && updateInfo == null && !showPrivacyWarning) {
+        // Note: standalone third-party disclosure popup removed because AuthSheet
+        // already displays the third-party service disclosure directly at sign-in.
+        if (showTelegramDialog && viewModel.playInfo == null && updateInfo == null && !SeasonalFeatureController.shouldShowGreetingToday) {
             TelegramJoinDialog(
                 onDismiss = {
                     prefs.edit().putLong("last_telegram_prompt_timestamp", System.currentTimeMillis()).apply()
@@ -1518,12 +2255,18 @@ fun MainContent(viewModel: MovieViewModel) {
 }
 
 fun Modifier.shimmerEffect(): Modifier = composed {
+    val context = LocalContext.current
+    val animate = Appearance.animationsEnabled && remember(context) { systemAnimationsEnabled(context) }
+    val base = Appearance.palette.surfaceElevated
+    if (!animate) {
+        return@composed background(base)
+    }
     var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val shimmerColors = listOf(
-        Appearance.palette.surfaceElevated,
+        base,
         Appearance.palette.outline.copy(alpha = 0.75f),
-        Appearance.palette.surfaceElevated
+        base
     )
     val startOffsetX by transition.animateFloat(
         initialValue = -2 * size.width.toFloat(),
@@ -1698,66 +2441,118 @@ fun DashboardShimmerScreen() {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MovieGridItem(
     movie: MovieSubject,
-    modifier: Modifier = Modifier.width(110.dp),
+    modifier: Modifier = Modifier,
     showRating: Boolean = false,
+    onWatchLater: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .clickable { onClick() }
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, GlassHighlight.copy(alpha = .18f), RoundedCornerShape(12.dp))
+    val compact = Appearance.posterLayout == PosterLayout.COMPACT
+    val sizedModifier = if (modifier == Modifier) {
+        Modifier.width(if (compact) 92.dp else 110.dp)
+    } else {
+        modifier
+    }
+    val hasMenu = onWatchLater != null || onShare != null
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        Column(
+            modifier = sizedModifier.then(
+                if (hasMenu) {
+                    Modifier.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = { menuOpen = true }
+                    )
+                } else {
+                    Modifier.clickable { onClick() }
+                }
+            )
         ) {
-            val optimalPosterUrl = androidx.compose.runtime.remember(movie.poster) {
-                com.example.util.ImageOptimizer.getOptimalUrl(movie.poster, 360)
-            }
-            val placeholderColor = androidx.compose.runtime.remember(movie.averageHue) {
-                com.example.util.ImageOptimizer.parseAverageHue(movie.averageHue)
-            }
-            val placeholderPainter = androidx.compose.runtime.remember(movie.blurHash, placeholderColor) {
-                com.example.util.ImageOptimizer.getBlurHashPainter(movie.blurHash, 20, 20)
-                    ?: androidx.compose.ui.graphics.painter.ColorPainter(placeholderColor)
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Appearance.palette.surfaceElevated)
+            ) {
+                val optimalPosterUrl = androidx.compose.runtime.remember(movie.poster) {
+                    com.example.util.ImageOptimizer.getOptimalUrl(movie.poster, 360)
+                }
+                val placeholderColor = androidx.compose.runtime.remember(movie.averageHue) {
+                    com.example.util.ImageOptimizer.parseAverageHue(movie.averageHue)
+                }
+                val placeholderPainter = androidx.compose.runtime.remember(movie.blurHash, placeholderColor) {
+                    com.example.util.ImageOptimizer.getBlurHashPainter(movie.blurHash, 20, 20)
+                        ?: androidx.compose.ui.graphics.painter.ColorPainter(placeholderColor)
+                }
 
-            AsyncImage(
-                model = coil.request.ImageRequest.Builder(LocalContext.current)
-                    .data(optimalPosterUrl)
-                    .memoryCacheKey(optimalPosterUrl)
-                    .diskCacheKey(optimalPosterUrl)
-                    .size(width = 330, height = 480) // Decode at exact 110dp x 160dp card resolution (~3x density) like Vega
-                    .precision(coil.size.Precision.INEXACT) // Fast decoding without full uncompressed bitmap in RAM
-                    .crossfade(false)
-                    .build(),
-                contentDescription = movie.name,
-                contentScale = ContentScale.Crop,
-                placeholder = placeholderPainter,
-                error = placeholderPainter,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = movie.name,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (!movie.year.isNullOrBlank() && movie.year != "Not available") {
+                AsyncImage(
+                    model = coil.request.ImageRequest.Builder(LocalContext.current)
+                        .data(optimalPosterUrl)
+                        .memoryCacheKey(optimalPosterUrl)
+                        .diskCacheKey(optimalPosterUrl)
+                        .size(width = 330, height = 480)
+                        .precision(coil.size.Precision.INEXACT)
+                        .crossfade(false)
+                        .build(),
+                    contentDescription = movie.name,
+                    contentScale = ContentScale.Crop,
+                    placeholder = placeholderPainter,
+                    error = placeholderPainter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Spacer(modifier = Modifier.height(if (compact) 3.dp else 6.dp))
             Text(
-                text = movie.year,
-                fontSize = 11.sp,
-                color = TextSecondary
+                text = movie.name,
+                fontSize = if (compact) 12.sp else 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 1.dp)
             )
+            if (!compact && !movie.year.isNullOrBlank() && movie.year != "Not available") {
+                Text(
+                    text = movie.year,
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 1.dp)
+                )
+            }
+        }
+        if (hasMenu) {
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                containerColor = Appearance.palette.surface,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                if (onWatchLater != null) {
+                    DropdownMenuItem(
+                        text = { Text("Watch Later", color = TextPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.BookmarkAdd, null, tint = AccentContent, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            menuOpen = false
+                            onWatchLater()
+                        }
+                    )
+                }
+                if (onShare != null) {
+                    DropdownMenuItem(
+                        text = { Text("Share", color = TextPrimary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Share, null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            menuOpen = false
+                            onShare()
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -1793,16 +2588,18 @@ private fun playerAudioLanguageCode(viewModel: MovieViewModel): String? {
 }
 
 @Composable
-fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
+fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "", useExternalQueryBar: Boolean = false) {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val results by viewModel.searchResults.collectAsState()
-    var searchInput by rememberSaveable(initialQuery, viewModel.activeProvider) { mutableStateOf(initialQuery.ifBlank { viewModel.searchQuery }) }
-    var isSearchSubmitted by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.isNotBlank()) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val searchInput = viewModel.searchQuery
+    val isSearchSubmitted = viewModel.isSearchSubmitted
     var resultFilter by rememberSaveable { mutableStateOf("All") }
-    LaunchedEffect(initialQuery) { if (initialQuery.isNotBlank()) viewModel.searchMovies(initialQuery, true) }
+    LaunchedEffect(initialQuery) { if (initialQuery.isNotBlank()) viewModel.submitSearch(initialQuery) }
     val searchListState = rememberLazyListState()
 
-    LaunchedEffect(viewModel.customCountryIso) {
+    LaunchedEffect(viewModel.customCountryIso, viewModel.activeProvider) {
         viewModel.loadSearchSuggestions()
     }
 
@@ -1820,10 +2617,8 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
         }
     }
 
-    BackHandler(enabled = searchInput.isNotEmpty()) {
-        searchInput = ""
-        isSearchSubmitted = false
-        viewModel.searchMovies("")
+    BackHandler(enabled = searchInput.isNotEmpty() || isSearchSubmitted) {
+        viewModel.clearSearch()
         focusManager.clearFocus()
     }
 
@@ -1833,19 +2628,15 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
             .cineVaultScreenBackground()
             .padding(16.dp)
     ) {
+        if (!useExternalQueryBar) {
         OutlinedTextField(
             value = searchInput,
-            onValueChange = {
-                searchInput = it
-                isSearchSubmitted = false
-                viewModel.searchMovies(it)
-            },
+            onValueChange = { viewModel.onSearchQueryChanged(it) },
             placeholder = { Text("Search", color = TextSecondary) },
             leadingIcon = {
                 IconButton(onClick = {
                     if (searchInput.isNotBlank()) {
-                        isSearchSubmitted = true
-                        viewModel.searchMovies(searchInput, immediate = true)
+                        viewModel.submitSearch(searchInput)
                         focusManager.clearFocus()
                     }
                 }) {
@@ -1854,11 +2645,7 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
             },
             trailingIcon = {
                 if (searchInput.isNotEmpty()) {
-                    IconButton(onClick = {
-                        searchInput = ""
-                        isSearchSubmitted = false
-                        viewModel.searchMovies("")
-                    }) {
+                    IconButton(onClick = { viewModel.clearSearch() }) {
                         Icon(Icons.Filled.Close, contentDescription = "Clear", tint = TextSecondary)
                     }
                 }
@@ -1867,8 +2654,7 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
             keyboardActions = KeyboardActions(
                 onSearch = {
                     if (searchInput.isNotBlank()) {
-                        isSearchSubmitted = true
-                        viewModel.searchMovies(searchInput, immediate = true)
+                        viewModel.submitSearch(searchInput)
                         focusManager.clearFocus()
                     }
                 }
@@ -1876,18 +2662,28 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = TextPrimary,
                 unfocusedTextColor = TextPrimary,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                focusedBorderColor = AccentContent.copy(alpha = 0.75f),
-                unfocusedBorderColor = Color.Transparent
+                focusedContainerColor = Appearance.palette.surface,
+                unfocusedContainerColor = Appearance.palette.surface,
+                focusedBorderColor = AccentContent.copy(alpha = 0.65f),
+                unfocusedBorderColor = Appearance.palette.outline
             ),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 24.dp),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(28.dp, alpha = 0.44f)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyUp &&
+                        (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                        searchInput.isNotBlank()
+                    ) {
+                        viewModel.submitSearch(searchInput)
+                        focusManager.clearFocus()
+                        true
+                    } else false
+                }
                 .testTag("search_text_input")
         )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -1906,32 +2702,32 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
             }
         }
 
-        if (searchInput.isBlank()) RecentSearches(viewModel, viewModel.activeProvider) {
-            searchInput = it
-            isSearchSubmitted = true
-            viewModel.searchMovies(it, true)
-            focusManager.clearFocus()
-        }
         val suggestions by viewModel.searchSuggestions.collectAsState()
+        if (searchInput.isBlank()) {
+            RecentSearches(viewModel, viewModel.activeProvider) {
+                viewModel.submitSearch(it)
+                focusManager.clearFocus()
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
 
         if (viewModel.isSearching) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LiquidDots(dotSize = 8.dp)
-            }
-        } else if (!isSearchSubmitted || searchInput.isEmpty()) {
+            SearchLoadingList()
+        } else if (!isSearchSubmitted || viewModel.submittedSearchQuery.isBlank()) {
+            val searchBottomPad = if (imeVisible) 88.dp else 118.dp
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 118.dp),
+                contentPadding = PaddingValues(bottom = searchBottomPad),
                 verticalArrangement = Arrangement.spacedBy(GlassSpacing),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().imePadding()
             ) {
                 if (suggestions.isNotEmpty()) {
                     item {
                         Text(
-                            text = if (searchInput.isEmpty()) "Trending Searches" else "Suggestions",
+                            text = if (searchInput.isEmpty()) "Trending searches" else "Suggestions",
                             color = TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 8.dp)
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
                 }
@@ -1941,13 +2737,13 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                searchInput = suggestion
-                                isSearchSubmitted = true
-                                viewModel.searchMovies(suggestion, immediate = true)
+                                viewModel.submitSearch(suggestion)
                                 focusManager.clearFocus()
                             }
-                            .glass(14.dp)
-                            .padding(12.dp),
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Appearance.palette.surface.copy(alpha = 0.74f))
+                            .border(1.dp, Appearance.palette.outline.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (searchInput.isEmpty()) {
@@ -1990,19 +2786,21 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                     if (viewModel.searchFailed) {
                         Icon(Icons.Filled.CloudOff, contentDescription = "Search Unavailable", tint = TextSecondary, modifier = Modifier.size(64.dp))
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Search is unavailable right now", color = TextSecondary, fontSize = 15.sp)
+                        Text(viewModel.searchErrorMessage ?: "Search is unavailable right now", color = TextSecondary, fontSize = 15.sp, textAlign = TextAlign.Center)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text("Check your connection and try again", color = TextSecondary, fontSize = 13.sp)
                         Spacer(modifier = Modifier.height(14.dp))
                         LiquidGlassButton(
                             text = "Retry",
                             icon = Icons.Filled.Refresh,
-                            onClick = { viewModel.searchMovies(searchInput, immediate = true) }
+                            onClick = { viewModel.submitSearch(viewModel.submittedSearchQuery.ifBlank { searchInput }, force = true) }
                         )
                     } else {
-                        Icon(Icons.Filled.SearchOff, contentDescription = "No Results", tint = TextSecondary, modifier = Modifier.size(64.dp))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("No results found for \"$searchInput\"", color = TextSecondary, fontSize = 15.sp)
+                        Icon(Icons.Filled.SearchOff, contentDescription = "No Results", tint = TextSecondary, modifier = Modifier.size(56.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("No results for \"${viewModel.submittedSearchQuery}\"", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Try a shorter title or check the spelling.", color = TextSecondary, fontSize = 13.sp)
                     }
                 }
             }
@@ -2012,21 +2810,25 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                 "Series" -> results.filter { it.isTvShow }
                 else -> results
             }
+            val searchBottomPad = if (imeVisible) 88.dp else 118.dp
             LazyColumn(
                 state = searchListState,
-                contentPadding = PaddingValues(bottom = 118.dp),
-                verticalArrangement = Arrangement.spacedBy(if (Appearance.isMinimal) 8.dp else 12.dp),
-                modifier = Modifier.fillMaxSize()
+                contentPadding = PaddingValues(bottom = searchBottomPad),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize().imePadding()
             ) {
                 items(filteredResults) { movie ->
+                    val cardShape = RoundedCornerShape(12.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(Appearance.palette.surface)
+                            .border(1.dp, Appearance.palette.outline.copy(alpha = 0.55f), cardShape)
                             .clickable {
                                 focusManager.clearFocus()
                                 viewModel.selectSubject(movie)
                             }
-                            .glass(14.dp)
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2037,37 +2839,47 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
                             model = searchThumb,
                             contentDescription = movie.name,
                             contentScale = ContentScale.Crop,
-                            placeholder = androidx.compose.ui.graphics.painter.ColorPainter(com.example.util.ImageOptimizer.parseAverageHue(movie.averageHue, androidx.compose.ui.graphics.Color.DarkGray)),
-                            error = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.DarkGray),
+                            placeholder = androidx.compose.ui.graphics.painter.ColorPainter(com.example.util.ImageOptimizer.parseAverageHue(movie.averageHue, Appearance.palette.surfaceElevated)),
+                            error = androidx.compose.ui.graphics.painter.ColorPainter(Appearance.palette.surfaceElevated),
                             modifier = Modifier
-                                .size(width = 60.dp, height = 90.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .size(width = 56.dp, height = 84.dp)
+                                .clip(RoundedCornerShape(7.dp))
                         )
-                        Spacer(modifier = Modifier.width(16.dp))
+                        Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(movie.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (movie.genres.isNotEmpty()) {
-                                Text(movie.genres.joinToString(", "), fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                movie.name,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val metaParts = buildList {
+                                val year = movie.year?.takeIf { it.isNotBlank() && it != "Not available" }
+                                if (year != null) add(year)
+                                if (movie.isTvShow) add("Series") else add("Movie")
+                                movie.genres.take(2).forEach { add(it) }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!movie.rating.isNullOrBlank() && movie.rating != "Not available") {
-                                    Icon(Icons.Filled.Star, contentDescription = "Rating", tint = AccentContent, modifier = Modifier.size(14.dp))
+                            if (metaParts.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    metaParts.joinToString(" • "),
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val rating = movie.rating?.takeIf {
+                                it.isNotBlank() && it != "Not available" && it != "0" && it != "0.0"
+                            }
+                            if (rating != null) {
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Star, contentDescription = null, tint = Color(0xFFF5C451), modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(movie.rating, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                }
-                                Text(movie.year ?: "", fontSize = 12.sp, color = TextSecondary)
-                                if (movie.isTvShow) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Appearance.palette.surfaceElevated)
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                    ) {
-                                        Text("TV", fontSize = 10.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
-                                    }
+                                    Text(rating, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                                 }
                             }
                         }
@@ -2092,12 +2904,80 @@ fun SearchScreen(viewModel: MovieViewModel, initialQuery: String = "") {
 }
 
 @Composable
+private fun SearchLoadingList() {
+    val palette = Appearance.palette
+    val cardShape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        repeat(6) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(palette.surface)
+                    .border(1.dp, palette.outline.copy(alpha = 0.45f), cardShape)
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 56.dp, height = 84.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .shimmerEffect()
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(Modifier.fillMaxWidth(0.72f).height(14.dp).clip(RoundedCornerShape(4.dp)).shimmerEffect())
+                    Box(Modifier.fillMaxWidth(0.46f).height(11.dp).clip(RoundedCornerShape(4.dp)).shimmerEffect())
+                    Box(Modifier.fillMaxWidth(0.30f).height(10.dp).clip(RoundedCornerShape(4.dp)).shimmerEffect())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryProviderFilterRow(
+    selectedProvider: String?,
+    onSelect: (String?) -> Unit
+) {
+    val filters = listOf(
+        null to "All Providers",
+        "moviebox" to "MovieBox",
+        "anifam" to "AniFam",
+        "castle" to "CASTLE"
+    )
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(bottom = 12.dp)
+    ) {
+        items(filters.size) { index ->
+            val (id, label) = filters[index]
+            LiquidFilterChip(
+                selected = selectedProvider == id,
+                onClick = { onSelect(id) },
+                label = label
+            )
+        }
+    }
+}
+
+@Composable
 fun WatchlistScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
     val favorites by viewModel.favoritesList.collectAsState()
-
-    BackHandler {
-        onBack()
+    var providerFilter by remember { mutableStateOf<String?>(null) }
+    val filtered = remember(favorites, providerFilter) {
+        if (providerFilter == null) favorites else favorites.filter { it.savedProvider == providerFilter }
     }
+
+    BackHandler { onBack() }
 
     LaunchedEffect(Unit) {
         viewModel.refreshWatchlist()
@@ -2107,86 +2987,191 @@ fun WatchlistScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
         modifier = Modifier
             .fillMaxSize()
             .cineVaultScreenBackground()
-            .padding(16.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(bottom = 16.dp)
+            modifier = Modifier.padding(bottom = 10.dp)
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("My Watchlist", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Watch Later", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
         }
 
-        if (favorites.isEmpty()) {
+        LibraryProviderFilterRow(selectedProvider = providerFilter, onSelect = { providerFilter = it })
+
+        if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.BookmarkAdd, contentDescription = "Watchlist empty", tint = TextSecondary, modifier = Modifier.size(64.dp))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Your watchlist is empty", color = TextSecondary, fontSize = 15.sp)
+                    Icon(Icons.Filled.BookmarkAdd, contentDescription = "Watch Later empty", tint = TextSecondary, modifier = Modifier.size(52.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("Nothing saved in Watch Later", color = TextSecondary, fontSize = 14.sp)
                 }
             }
         } else {
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(favorites) { movie ->
+                items(filtered, key = { "${it.savedProvider}_${it.id}" }) { movie ->
+                    val prov = movie.savedProvider
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianCard)
                             .clickable {
-                                // Maps entities back to subjects
-                                val subjectId = if (viewModel.isAniFam) {
-                                    if (movie.id.startsWith("anifam_")) movie.id else "anifam_${movie.id}"
-                                } else {
-                                    movie.id
-                                }
-                                val subject = MovieSubject(
-                                    id = subjectId,
+                                viewModel.openFromLibrary(
+                                    provider = prov,
+                                    rawOrPrefixedId = movie.id,
                                     name = movie.name,
                                     poster = movie.poster,
                                     isTvShow = movie.isTvShow,
                                     rating = movie.rating,
                                     year = movie.year
                                 )
-                                viewModel.selectSubject(subject)
                             }
-                            .background(ObsidianCard, RoundedCornerShape(8.dp))
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AsyncImage(
                             model = movie.poster,
                             contentDescription = movie.name,
-                            contentScale = ContentScale.Crop, placeholder = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.DarkGray), error = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.DarkGray),
+                            contentScale = ContentScale.Crop,
+                            placeholder = androidx.compose.ui.graphics.painter.ColorPainter(Appearance.palette.surfaceElevated),
+                            error = androidx.compose.ui.graphics.painter.ColorPainter(Appearance.palette.surfaceElevated),
                             modifier = Modifier
                                 .size(width = 50.dp, height = 75.dp)
                                 .clip(RoundedCornerShape(6.dp))
                         )
-                        Spacer(modifier = Modifier.width(16.dp))
+                        Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(movie.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text((movie.year ?: "Not available") + " • " + if (movie.isTvShow) "TV Show" else "Movie", fontSize = 13.sp, color = TextSecondary)
+                            Text(movie.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(2.dp))
+                            val meta = buildList {
+                                movie.year?.takeIf { it.isNotBlank() && it != "Not available" }?.let { add(it) }
+                                add(if (movie.isTvShow) "Series" else "Movie")
+                                add(com.example.util.CineVaultShare.providerLabel(prov))
+                            }.joinToString(" · ")
+                            Text(meta, fontSize = 12.sp, color = TextSecondary)
                         }
                         IconButton(onClick = {
-                            val subjectId = if (viewModel.isAniFam) {
-                                if (movie.id.startsWith("anifam_")) movie.id else "anifam_${movie.id}"
-                            } else {
-                                movie.id.removePrefix("moviebox_")
-                            }
                             val subject = MovieSubject(
-                                id = subjectId,
+                                id = movie.id,
                                 name = movie.name,
                                 poster = movie.poster,
                                 isTvShow = movie.isTvShow,
                                 rating = movie.rating,
                                 year = movie.year
                             )
-                            viewModel.toggleFavorite(subject)
+                            viewModel.toggleWatchLater(subject, prov)
                         }) {
-                            Icon(Icons.Filled.BookmarkRemove, contentDescription = "Remove", tint = CinematicRed)
+                            Icon(Icons.Filled.BookmarkRemove, contentDescription = "Remove", tint = AccentContent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FavoritesScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
+    val favorites by viewModel.heartFavoritesList.collectAsState()
+    var providerFilter by remember { mutableStateOf<String?>(null) }
+    val filtered = remember(favorites, providerFilter) {
+        if (providerFilter == null) favorites else favorites.filter { it.provider == providerFilter }
+    }
+
+    BackHandler { onBack() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .cineVaultScreenBackground()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(bottom = 10.dp)
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Favorites", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+        }
+
+        LibraryProviderFilterRow(selectedProvider = providerFilter, onSelect = { providerFilter = it })
+
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.FavoriteBorder, contentDescription = "Favorites empty", tint = TextSecondary, modifier = Modifier.size(52.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("No favorite titles yet", color = TextSecondary, fontSize = 14.sp)
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(filtered, key = { it.id }) { movie ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianCard)
+                            .clickable {
+                                viewModel.openFromLibrary(
+                                    provider = movie.provider,
+                                    rawOrPrefixedId = movie.rawId,
+                                    name = movie.name,
+                                    poster = movie.poster,
+                                    isTvShow = movie.isTvShow,
+                                    rating = movie.rating,
+                                    year = movie.year
+                                )
+                            }
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(
+                            model = movie.poster,
+                            contentDescription = movie.name,
+                            contentScale = ContentScale.Crop,
+                            placeholder = androidx.compose.ui.graphics.painter.ColorPainter(Appearance.palette.surfaceElevated),
+                            error = androidx.compose.ui.graphics.painter.ColorPainter(Appearance.palette.surfaceElevated),
+                            modifier = Modifier
+                                .size(width = 50.dp, height = 75.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(movie.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(2.dp))
+                            val meta = buildList {
+                                movie.year?.takeIf { it.isNotBlank() && it != "Not available" }?.let { add(it) }
+                                add(if (movie.isTvShow) "Series" else "Movie")
+                                add(com.example.util.CineVaultShare.providerLabel(movie.provider))
+                            }.joinToString(" · ")
+                            Text(meta, fontSize = 12.sp, color = TextSecondary)
+                        }
+                        IconButton(onClick = {
+                            val subject = MovieSubject(
+                                id = movie.rawId,
+                                name = movie.name,
+                                poster = movie.poster,
+                                isTvShow = movie.isTvShow,
+                                rating = movie.rating,
+                                year = movie.year
+                            )
+                            viewModel.toggleHeartFavorite(subject, movie.provider)
+                        }) {
+                            Icon(Icons.Filled.Favorite, contentDescription = "Remove favorite", tint = Color(0xFFEF4444))
                         }
                     }
                 }
@@ -2199,56 +3184,58 @@ fun WatchlistScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
 fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
     val history by viewModel.historyList.collectAsState()
     var expandedSubjectId by remember { mutableStateOf<String?>(null) }
+    var providerFilter by remember { mutableStateOf<String?>(null) }
 
-    val groupedHistory = remember(history, viewModel.activeProvider) {
-        history.groupBy {
-            it.subjectId.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
-        }.map { entry ->
-            entry.value.first() to entry.value
-        }
+    val groupedHistory = remember(history, providerFilter) {
+        history
+            .filter { providerFilter == null || it.historyProvider == providerFilter }
+            .groupBy { "${it.historyProvider}:${stripProviderPrefix(it.subjectId)}" }
+            .map { entry -> entry.key to (entry.value.first() to entry.value) }
     }
 
-    BackHandler {
-        onBack()
-    }
+    BackHandler { onBack() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .cineVaultScreenBackground()
-            .padding(16.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(bottom = 16.dp)
+            modifier = Modifier.padding(bottom = 10.dp)
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Continue Watching", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Watch History", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
         }
+
+        LibraryProviderFilterRow(selectedProvider = providerFilter, onSelect = { providerFilter = it })
 
         if (groupedHistory.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.PlayCircleOutline, contentDescription = "History empty", tint = TextSecondary, modifier = Modifier.size(64.dp))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("No playback history available", color = TextSecondary, fontSize = 15.sp)
+                    Icon(Icons.Filled.PlayCircleOutline, contentDescription = "History empty", tint = TextSecondary, modifier = Modifier.size(52.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("No playback history yet", color = TextSecondary, fontSize = 14.sp)
                 }
             }
         } else {
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(groupedHistory) { (item, episodesList) ->
-                    val groupKey = item.subjectId.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
+                items(groupedHistory, key = { it.first }) { (groupKey, pair) ->
+                    val (item, episodesList) = pair
                     val isExpanded = expandedSubjectId == groupKey
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(ObsidianCard, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianCard)
                             .padding(8.dp)
                     ) {
                         Row(
@@ -2266,42 +3253,44 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
                             AsyncImage(
                                 model = item.poster,
                                 contentDescription = item.name,
-                                contentScale = ContentScale.Crop, placeholder = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.DarkGray), error = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.DarkGray),
+                                contentScale = ContentScale.Crop,
+                                placeholder = androidx.compose.ui.graphics.painter.ColorPainter(Appearance.palette.surfaceElevated),
+                                error = androidx.compose.ui.graphics.painter.ColorPainter(Appearance.palette.surfaceElevated),
                                 modifier = Modifier
-                                    .size(width = 60.dp, height = 90.dp)
+                                    .size(width = 56.dp, height = 84.dp)
                                     .clip(RoundedCornerShape(6.dp))
                             )
-                            Spacer(modifier = Modifier.width(16.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    com.example.util.CineVaultShare.providerLabel(item.historyProvider),
+                                    fontSize = 11.sp,
+                                    color = TextSecondary
+                                )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 if (item.isTvShow) {
                                     Text(
-                                        text = "${episodesList.size} episodes watched • Tap to view",
-                                        fontSize = 13.sp,
+                                        text = "${episodesList.size} episodes watched",
+                                        fontSize = 12.sp,
                                         color = AccentContent,
                                         fontWeight = FontWeight.Medium
                                     )
                                 } else {
                                     val percentage = if (item.totalTime > 0) (item.seeTime.toFloat() / item.totalTime.toFloat()) else 0f
-                                    val formattedProgress = formatTime(item.seeTime) + " / " + formatTime(item.totalTime)
-                                    Text(formattedProgress, fontSize = 12.sp, color = TextSecondary)
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(formatTime(item.seeTime) + " / " + formatTime(item.totalTime), fontSize = 12.sp, color = TextSecondary)
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     LinearProgressIndicator(
-                                        progress = percentage.coerceIn(0f, 1f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp)),
-                                        color = AccentContent,
-                                        trackColor = Color.Gray.copy(alpha = 0.3f)
+                                        progress = { percentage.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                                        color = CinematicRed,
+                                        trackColor = Appearance.palette.outline
                                     )
                                 }
                             }
-                            IconButton(onClick = {
-                                viewModel.deleteHistoryForSubject(item.subjectId, episodesList)
-                            }) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete All", tint = TextSecondary)
+                            IconButton(onClick = { viewModel.deleteHistoryForSubject(item.subjectId, episodesList) }) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = TextSecondary)
                             }
                         }
 
@@ -2309,43 +3298,30 @@ fun HistoryScreen(viewModel: MovieViewModel, onBack: () -> Unit = {}) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 8.dp, start = 16.dp, end = 8.dp)
-                                    .background(Color.Black.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
-                                    .padding(8.dp),
+                                    .padding(top = 8.dp, start = 8.dp, end = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 episodesList.forEach { epItem ->
                                     val percentage = if (epItem.totalTime > 0) (epItem.seeTime.toFloat() / epItem.totalTime.toFloat()) else 0f
-                                    val formattedProgress = formatTime(epItem.seeTime) + " / " + formatTime(epItem.totalTime)
-
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable {
-                                                viewModel.resumeHistory(epItem)
-                                            }
+                                            .clickable { viewModel.resumeHistory(epItem) }
                                             .padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("Season ${epItem.season} Ep ${epItem.episode}", fontSize = 13.sp, color = AccentContent, fontWeight = FontWeight.Bold)
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(formattedProgress, fontSize = 11.sp, color = TextSecondary)
+                                            Text("S${epItem.season} E${epItem.episode}", fontSize = 13.sp, color = AccentContent, fontWeight = FontWeight.Medium)
+                                            Text(formatTime(epItem.seeTime) + " / " + formatTime(epItem.totalTime), fontSize = 11.sp, color = TextSecondary)
                                             Spacer(modifier = Modifier.height(4.dp))
                                             LinearProgressIndicator(
-                                                progress = percentage.coerceIn(0f, 1f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(3.dp)
-                                                    .clip(RoundedCornerShape(1.dp)),
-                                                color = AccentContent,
-                                                trackColor = Color.Gray.copy(alpha = 0.3f)
+                                                progress = { percentage.coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(CircleShape),
+                                                color = CinematicRed,
+                                                trackColor = Appearance.palette.outline
                                             )
                                         }
-                                        IconButton(
-                                            onClick = { viewModel.deleteHistoryItem(epItem.id) },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
+                                        IconButton(onClick = { viewModel.deleteHistoryItem(epItem.id) }, modifier = Modifier.size(34.dp)) {
                                             Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = TextSecondary, modifier = Modifier.size(18.dp))
                                         }
                                     }
@@ -2814,13 +3790,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val streamUrl = if (rawUrl == "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4") "" else rawUrl
     val selectedCookie = selectedStream?.cookie ?: ""
     val entry = viewModel.playbackEntry ?: return
+    val castle = entry.historyProvider == com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE
+    val castleAudio = playInfo.castleAudio
     val inParty = remember(entry) { viewModel.activeW2GRoom != null }
     val subtitleUrl = viewModel.selectedSubtitle?.url
 
-    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam, viewModel.isCastle) {
+    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam, castle) {
         val map = mutableMapOf<String, String>()
         map["User-Agent"] = when {
-            viewModel.isCastle || rawUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
+            castle || rawUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
             viewModel.isAniFam -> "okhttp/4.12.0"
             else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
         }
@@ -3118,6 +4096,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     var reloadTick by remember(entry.id) { mutableIntStateOf(0) }
+    val sourceTag = remember(exoPlayer, entry.id, streamUrl, selectedCookie, reloadTick, castleAudio) { Any() }
+    val audioReady = rememberCastleAudioReady(exoPlayer, viewModel, castleAudio, sourceTag)
+    val activeResource = viewModel.selectedResource.takeIf { audioReady }
     var currentProgressMs by remember { mutableStateOf(viewModel.playbackProgressMs) }
     var durationMs by remember { mutableStateOf(viewModel.mediaDurationMs) }
     var isSeeking by remember { mutableStateOf(false) }
@@ -3218,6 +4199,40 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 }
             }
 
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (castle) return
+                val langCode = playerAudioLanguageCode(viewModel)
+                if (langCode != null) {
+                    val audioTracks = mutableListOf<Pair<androidx.media3.common.Tracks.Group, Int>>()
+                    for (group in tracks.groups) {
+                        if (group.type == C.TRACK_TYPE_AUDIO) {
+                            for (i in 0 until group.length) {
+                                if (group.isTrackSupported(i)) audioTracks.add(group to i)
+                            }
+                        }
+                    }
+                    if (audioTracks.size > 1) {
+                        val chosen = langCode.let { target ->
+                            audioTracks.firstOrNull { (g, idx) ->
+                                val fLang = g.getTrackFormat(idx).language?.lowercase(java.util.Locale.ROOT).orEmpty()
+                                fLang == target || fLang.startsWith("$target-") ||
+                                    (target == "ml" && fLang == "mal") || (target == "ta" && fLang == "tam") ||
+                                    (target == "te" && fLang == "tel") || (target == "hi" && fLang == "hin") ||
+                                    (target == "en" && fLang == "eng") || (target == "kn" && fLang == "kan")
+                            }
+                        }
+                        if (chosen != null) {
+                            val (g, idx) = chosen
+                            val params = exoPlayer.trackSelectionParameters.buildUpon()
+                                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                                .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, idx))
+                                .build()
+                            exoPlayer.trackSelectionParameters = params
+                        }
+                    }
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (mediaItem != null && mediaItem.localConfiguration?.uri?.toString() == "http://dummy.mp4") {
                     val targetEpisodeId = mediaItem.mediaId
@@ -3281,12 +4296,12 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             .build()
     }
 
-    LaunchedEffect(exoPlayer, entry.id, streamUrl, selectedCookie, reloadTick) {
+    LaunchedEffect(sourceTag) {
         if (streamUrl.isNotEmpty()) {
             val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
                 .setUserAgent(
                     when {
-                        viewModel.isCastle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
+                        castle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
                         viewModel.isAniFam -> "okhttp/4.12.0"
                         else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
                     }
@@ -3321,12 +4336,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             val cacheDataSourceFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
                 .setCache(VideoCacheManager.getCache(context))
                 .setUpstreamDataSourceFactory(httpDataSourceFactory)
-                .setCacheKeyFactory { "${entry.id}|${it.uri}" }
+                .setCacheKeyFactory {
+                    if (castleAudio == null) "${entry.id}|${it.uri}" else "${entry.id}|${castleAudio.id}|${it.uri}"
+                }
                 .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
             // CASTLE preview playlists are expanded in memory. Serve those
             // expanded bytes to ExoPlayer without rewriting the stream URL.
-            val effectiveDataSourceFactory: androidx.media3.datasource.DataSource.Factory = if (viewModel.isCastle) {
+            val effectiveDataSourceFactory: androidx.media3.datasource.DataSource.Factory = if (castle && playInfo.castlePlaylists.isNotEmpty()) {
                 androidx.media3.datasource.DataSource.Factory {
                     val upstream = cacheDataSourceFactory.createDataSource()
                     object : androidx.media3.datasource.DataSource {
@@ -3338,11 +4355,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
                         override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
                             val uriStr = dataSpec.uri.toString()
-                            val isPlaylist = uriStr == streamUrl || uriStr.contains(".m3u8") || uriStr.contains("index_preview")
-                            val matchedBytes = if (isPlaylist) {
-                                com.example.data.castle.CastleNetworkClient.getInMemoryPlaylist(uriStr)
-                                    ?: com.example.data.castle.CastleNetworkClient.getInMemoryPlaylist(streamUrl)
-                            } else null
+                            val matchedBytes = playInfo.castlePlaylists[uriStr]
                             activeSource = if (matchedBytes != null) {
                                 androidx.media3.datasource.ByteArrayDataSource(matchedBytes)
                             } else {
@@ -3365,13 +4378,24 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 }
             } else cacheDataSourceFactory
 
-            val mediaItemBuilder = MediaItem.Builder().setMediaId(entry.id).setUri(Uri.parse(streamUrl))
+            val mediaItemBuilder = MediaItem.Builder().setMediaId(entry.id).setUri(Uri.parse(streamUrl)).setTag(sourceTag)
 
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
                 effectiveDataSourceFactory,
                 androidx.media3.extractor.DefaultExtractorsFactory()
             )
-            val mediaSource = mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
+            val item = mediaItemBuilder.build()
+            val mediaSource = if (castleAudio != null) {
+                castleMediaSource(item, castleAudio, effectiveDataSourceFactory, mediaSourceFactory)
+            } else mediaSourceFactory.createMediaSource(item)
+            if (castle) {
+                exoPlayer.volume = if (castleAudio == null) 1f else 0f
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .setPreferredAudioLanguage(castleAudio?.language)
+                    .build()
+            }
 
             // A subtitle/quality change rebuilds the same media item, so keep its
             // live position, speed and play state. A different episode uses its own
@@ -3414,9 +4438,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             if (sameEpisode && restoreSpeed != 1f) {
                 exoPlayer.setPlaybackSpeed(restoreSpeed)
             }
-            if (viewModel.isPlaying) {
-                exoPlayer.play()
-            }
+            if (!sameEpisode) exoPlayer.playWhenReady = viewModel.isPlaying
 
             // Remember what a scrubbing preview would need. No player or decoder is
             // created here; that happens only if the user opens the seek preview.
@@ -3578,7 +4600,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 PlayerPlaybackSettings(viewModel, subject, isCastConnected, display) { activeSheet = null }
             },
             extraVideo = { PlayerVideoSettings(viewModel, playInfo) },
-            extraAudio = { PlayerAudioSettings(viewModel, subject) { activeSheet = null } }
+            castleAudio = castleAudio,
+            extraAudio = { PlayerAudioSettings(viewModel, subject, { exoPlayer.currentPosition }, activeResource) { activeSheet = null } }
         )
     }
 
@@ -3595,7 +4618,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     // Dynamic resolution constraint selector
-    var audioParamsKey by remember(exoPlayer) { mutableStateOf<String?>(null) }
     LaunchedEffect(exoPlayer, entry.id, selectedStream) {
         val q = selectedStream?.quality ?: "Auto"
         val (maxWidth, maxHeight) = when {
@@ -3610,13 +4632,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
         try {
             val builder = exoPlayer.trackSelectionParameters.buildUpon()
-            builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
-            val keyNow = "${entry.id}|${viewModel.selectedResource?.resourceId.orEmpty()}"
-            if (audioParamsKey != keyNow) {
-                builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                audioParamsKey = keyNow
-            }
-            builder.setPreferredAudioLanguage(playerAudioLanguageCode(viewModel))
             if (q == "Auto") {
                 builder.clearVideoSizeConstraints()
                 builder.setForceHighestSupportedBitrate(false)
@@ -3632,21 +4647,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    // Dynamic audio track preference sync for every provider (CASTLE, AniFam, MovieBox).
-    // Clears sticky manual overrides when switching episodes or audio resources so the
-    // newly chosen language actually takes effect instead of keeping an older track.
+    // Castle sets its audio parameters together with the media source.
     LaunchedEffect(exoPlayer, entry.id, viewModel.selectedResource) {
-        try {
-            val builder = exoPlayer.trackSelectionParameters.buildUpon()
-            builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
-            val keyNow = "${entry.id}|${viewModel.selectedResource?.resourceId.orEmpty()}"
-            if (audioParamsKey != keyNow) {
-                builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                audioParamsKey = keyNow
-            }
-            builder.setPreferredAudioLanguage(playerAudioLanguageCode(viewModel))
-            exoPlayer.trackSelectionParameters = builder.build()
-        } catch (_: Exception) {}
+        if (!castle) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .setPreferredAudioLanguage(playerAudioLanguageCode(viewModel)).build()
+        }
     }
 
     // Listen to player progress ticking
@@ -3681,6 +4689,15 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(Unit) {
+                // Full-screen touch shield so vertical drags/scrolls never reach underlying screens.
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
     ) {
         Column(
             modifier = Modifier
@@ -3689,8 +4706,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         ) {
 
             // Top Bar in Portrait W2G Mode (matches AniFam official W2G UI)
-            if (!isFullscreen && !isInPip && viewModel.isAniFam && viewModel.activeW2GRoom != null) {
-                val room = viewModel.activeW2GRoom!!
+            val activeRoom = viewModel.activeW2GRoom
+            if (!isFullscreen && !isInPip && viewModel.isAniFam && activeRoom != null) {
+                val room = activeRoom
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4470,7 +5488,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     if (!subject.isTvShow) {
                         Column(Modifier.fillMaxWidth().glass(18.dp).padding(16.dp)) {
                             Text(subject.name, color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text(listOfNotNull(subject.duration, selectedStream?.quality, viewModel.selectedResource?.name,
+                            Text(listOfNotNull(subject.duration, selectedStream?.quality, activeResource?.name,
                                 viewModel.selectedSubtitle?.language).filter { it.isNotBlank() }.joinToString(" · "), color = TextSecondary)
                         }
                     } else
@@ -4495,7 +5513,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
-                                    val currentDub = viewModel.selectedResource?.name ?: if (viewModel.isAniFam) "Sub" else "Original Audio"
+                                    val currentDub = activeResource?.name ?: if (castle) "Audio" else if (viewModel.isAniFam) "Sub" else "Original Audio"
                                     Text(
                                         text = "$currentDub ▾",
                                         color = Color.White,
@@ -5058,11 +6076,12 @@ fun DownloadItemOptionsMenu(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun DownloadScreen(viewModel: MovieViewModel) {
+fun DownloadScreen(viewModel: MovieViewModel, onExploreContent: () -> Unit = {}) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    var downloadFilter by remember { mutableStateOf("all") } // all, active, completed
     var hasPermission by remember { 
         mutableStateOf(
             android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R || 
@@ -5077,8 +6096,54 @@ fun DownloadScreen(viewModel: MovieViewModel) {
     val favoriteEntities by viewModel.favoritesList.collectAsState()
     var expandedShows by remember { mutableStateOf(setOf<String>()) }
     var playerPickerFile by remember { mutableStateOf<java.io.File?>(null) }
+    var pendingCancelActive by remember { mutableStateOf<ActiveDownload?>(null) }
     var downloadSelectionMode by remember { mutableStateOf(false) }
     val selectedDownloadIds = remember { androidx.compose.runtime.mutableStateListOf<Long>() }
+    // Issue 38: Completed movie/episode multi-select & safe bulk deletion.
+    var completedSelectionMode by remember { mutableStateOf(false) }
+    val selectedCompletedPaths = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var showCompletedBulkConfirm by remember { mutableStateOf(false) }
+    var pendingStopDeleteMovies by remember { mutableStateOf<Pair<List<java.io.File>, String>?>(null) }
+    fun executeDeleteMovies(files: List<java.io.File>, safeShowPrefix: String? = null, stopActiveFirst: Boolean = false) {
+        coroutineScope.launch {
+            if (stopActiveFirst) {
+                viewModel.playDownloadedFile(null)
+                kotlinx.coroutines.delay(180L)
+            }
+            val rep = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val r = com.example.data.download.MovieDownloadCleanup.deleteVideosBulk(context, files)
+                if (safeShowPrefix != null) PosterDownloadTracker.markFailed(safeShowPrefix)
+                viewModel.scanDownloadedFiles()
+                r
+            }
+            val msg = if (rep.failedPaths.isEmpty()) {
+                "Deleted ${files.size} item(s) (${com.example.data.download.DownloadStorage.formatBytes(rep.reclaimedBytes)} freed)"
+            } else {
+                "Deleted with ${rep.failedPaths.size} failure(s)"
+            }
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    fun exitCompletedSelection() {
+        completedSelectionMode = false
+        selectedCompletedPaths.clear()
+    }
+    fun toggleCompletedPaths(paths: Collection<String>, select: Boolean) {
+        paths.forEach { p ->
+            if (select) {
+                if (!selectedCompletedPaths.contains(p)) selectedCompletedPaths.add(p)
+            } else {
+                selectedCompletedPaths.remove(p)
+            }
+        }
+    }
+    LaunchedEffect(downloadedFiles) {
+        val valid = downloadedFiles.map { it.absolutePath }.toSet()
+        selectedCompletedPaths.removeAll { it !in valid }
+        if (completedSelectionMode && selectedCompletedPaths.isEmpty() && valid.isEmpty()) {
+            completedSelectionMode = false
+        }
+    }
     fun cancelSelectedDownloads() {
         val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager
         selectedDownloadIds.toList().forEach { id ->
@@ -5166,63 +6231,91 @@ fun DownloadScreen(viewModel: MovieViewModel) {
             .fillMaxSize()
             .cineVaultScreenBackground()
     ) {
-        if (!isScanLoaded && downloadedFiles.isEmpty() && activeDownloads.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LiquidDots(dotSize = 8.dp)
-            }
-        } else if (downloadedFiles.isEmpty() && activeDownloads.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Download,
-                    contentDescription = "Downloads",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(64.dp)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = if (hasPermission) "No Downloads Yet" else "Storage Permission Required",
-                    color = TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Downloaded media will appear here.",
-                    color = TextSecondary,
-                    fontSize = 14.sp
-                )
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Text(
-                    text = "My Downloads",
-                    color = TextPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(16.dp)
-                )
-                DownloadManagerToolbar(
-                    active = activeDownloads,
-                    selectionMode = downloadSelectionMode,
-                    selectedCount = selectedDownloadIds.size,
-                    onToggleSelection = {
-                        downloadSelectionMode = !downloadSelectionMode
-                        if (!downloadSelectionMode) selectedDownloadIds.clear()
-                    },
-                    onCancelSelected = { cancelSelectedDownloads() }
-                )
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Always display the Downloads heading, even when empty.
+            Text(
+                text = "Downloads",
+                color = TextPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            )
+            if (!isScanLoaded && downloadedFiles.isEmpty() && activeDownloads.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    LiquidDots(dotSize = 7.dp)
+                }
+            } else if (downloadedFiles.isEmpty() && activeDownloads.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Download,
+                        contentDescription = "Downloads",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (hasPermission) "No Downloads Yet" else "Storage Permission Required",
+                        color = TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Download movies and episodes to watch offline without an internet connection.",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    LiquidGlassButton(
+                        text = "Explore Content",
+                        onClick = onExploreContent,
+                        modifier = Modifier.height(44.dp)
+                    )
+                }
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val tabs = listOf("all" to "All", "active" to "In Progress", "completed" to "Completed")
+                    items(tabs.size) { idx ->
+                        val (id, label) = tabs[idx]
+                        LiquidFilterChip(
+                            selected = downloadFilter == id,
+                            onClick = { downloadFilter = id },
+                            label = label
+                        )
+                    }
+                }
+                if (activeDownloads.isNotEmpty()) {
+                    DownloadManagerToolbar(
+                        active = activeDownloads,
+                        selectionMode = downloadSelectionMode,
+                        selectedCount = selectedDownloadIds.size,
+                        onToggleSelection = {
+                            downloadSelectionMode = !downloadSelectionMode
+                            if (!downloadSelectionMode) selectedDownloadIds.clear()
+                        },
+                        onCancelSelected = { cancelSelectedDownloads() }
+                    )
+                }
+                val showActive = downloadFilter == "all" || downloadFilter == "active"
+                val showCompleted = downloadFilter == "all" || downloadFilter == "completed"
                 androidx.compose.foundation.lazy.LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 118.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 118.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (activeDownloads.isNotEmpty()) {
-                        item {
-                            Text("Downloading...", color = AccentContent, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+                    if (showActive && activeDownloads.isNotEmpty()) {
+                        item(key = "dl_hdr_active") {
+                            Text("In Progress", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 4.dp))
                         }
-                        items(activeDownloads) { active ->
+                        items(activeDownloads, key = { "active_${it.id}" }) { active ->
                             val cineVaultDir = remember {
                                 val base = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES)
                                 val primary = java.io.File(base, "CineVault")
@@ -5336,27 +6429,43 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = buildString {
-                                                append(statusText)
-                                                if (active.progress >= 0) append(" · ${active.progress}%")
-                                                append(" · " + android.text.format.Formatter.formatShortFileSize(context, active.downloadedBytes))
-                                                if (active.totalBytes > 0) append(" / " + android.text.format.Formatter.formatShortFileSize(context, active.totalBytes))
-                                                if (active.bytesPerSecond > 0) append(" · " + android.text.format.Formatter.formatShortFileSize(context, active.bytesPerSecond) + "/s")
-                                                if (active.bytesPerSecond > 0 && active.totalBytes > active.downloadedBytes) {
+                                        val sizePart = buildString {
+                                            append(android.text.format.Formatter.formatShortFileSize(context, active.downloadedBytes))
+                                            if (active.totalBytes > 0) append(" / " + android.text.format.Formatter.formatShortFileSize(context, active.totalBytes))
+                                        }
+                                        val speedEtaPart = buildString {
+                                            if (active.bytesPerSecond > 0) {
+                                                append(android.text.format.Formatter.formatShortFileSize(context, active.bytesPerSecond) + "/s")
+                                                if (active.totalBytes > active.downloadedBytes) {
                                                     val seconds = (active.totalBytes - active.downloadedBytes) / active.bytesPerSecond
                                                     append(" · ")
                                                     if (seconds >= 3600) append("${seconds / 3600}h ")
-                                                    append("${(seconds % 3600) / 60}m ${seconds % 60}s left")
+                                                    append("${(seconds % 3600) / 60}m ${seconds % 60}s")
                                                 }
-                                            },
+                                            }
+                                        }
+                                        Text(
+                                            text = "$statusText · $sizePart",
                                             color = when (active.status) {
                                                 android.app.DownloadManager.STATUS_PAUSED -> Color(0xFFFBBF24)
                                                 android.app.DownloadManager.STATUS_FAILED -> Color(0xFFEF4444)
                                                 else -> TextSecondary
                                             },
-                                            fontSize = 11.sp
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        Text(
+                                            text = if (active.progress >= 0) "${active.progress}%" else "",
+                                            color = TextPrimary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        if (speedEtaPart.isNotBlank()) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(text = speedEtaPart, color = TextSecondary, fontSize = 11.sp)
+                                        }
                                     }
                                 }
 
@@ -5395,10 +6504,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                 }
 
                                 IconButton(
-                                    onClick = {
-                                        if (active.id < 0) DownloadQueue.stop(context, (-active.id).toInt(), true)
-                                        else manager?.remove(active.id)
-                                    },
+                                    onClick = { pendingCancelActive = active },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
@@ -5411,9 +6517,52 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                             }
                         }
                     }
-                    if (downloadedFiles.isNotEmpty()) {
-                        item {
-                            Text("Completed", color = TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
+                    if (showCompleted && downloadedFiles.isNotEmpty()) {
+                        item(key = "dl_hdr_completed") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Completed", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                if (completedSelectionMode) {
+                                    val allPaths = downloadedFiles.map { it.absolutePath }.distinct()
+                                    val allSelected = allPaths.isNotEmpty() && allPaths.all { it in selectedCompletedPaths }
+                                    val selBytes = downloadedFiles
+                                        .filter { it.absolutePath in selectedCompletedPaths }
+                                        .distinctBy { it.absolutePath }
+                                        .sumOf { it.length() }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "${selectedCompletedPaths.size} · ${com.example.data.download.DownloadStorage.formatBytes(selBytes)}",
+                                            color = AccentContent,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                if (allSelected) selectedCompletedPaths.clear()
+                                                else toggleCompletedPaths(allPaths, select = true)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp)
+                                        ) { Text(if (allSelected) "None" else "All", color = TextPrimary, fontSize = 12.sp) }
+                                        TextButton(
+                                            enabled = selectedCompletedPaths.isNotEmpty(),
+                                            onClick = { showCompletedBulkConfirm = true },
+                                            contentPadding = PaddingValues(horizontal = 6.dp)
+                                        ) { Text("Delete", color = if (selectedCompletedPaths.isNotEmpty()) Color(0xFFEF4444) else TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                        TextButton(
+                                            onClick = { exitCompletedSelection() },
+                                            contentPadding = PaddingValues(horizontal = 6.dp)
+                                        ) { Text("Cancel", color = TextSecondary, fontSize = 12.sp) }
+                                    }
+                                } else {
+                                    TextButton(
+                                        onClick = { completedSelectionMode = true },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) { Text("Select", color = AccentContent, fontSize = 12.sp) }
+                                }
+                            }
                         }
                         val groupedFiles = downloadedFiles.groupBy { file ->
                             val name = file.nameWithoutExtension
@@ -5582,20 +6731,40 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                 }
                             }
                             
+                            val showPaths = filesForShow.map { it.absolutePath }
+                            val allShowSelected = showPaths.isNotEmpty() && showPaths.all { it in selectedCompletedPaths }
                             Column(modifier = Modifier.fillMaxWidth().glass(14.dp)) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            if (filesForShow.size == 1) {
-                                                playerPickerFile = filesForShow.first()
-                                            } else {
-                                                expandedShows = if (isExpanded) expandedShows - showName else expandedShows + showName
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (completedSelectionMode) {
+                                                    toggleCompletedPaths(showPaths, select = !allShowSelected)
+                                                } else if (filesForShow.size == 1) {
+                                                    playerPickerFile = filesForShow.first()
+                                                } else {
+                                                    expandedShows = if (isExpanded) expandedShows - showName else expandedShows + showName
+                                                }
+                                            },
+                                            onLongClick = {
+                                                completedSelectionMode = true
+                                                toggleCompletedPaths(showPaths, select = !allShowSelected)
                                             }
-                                        }
+                                        )
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (completedSelectionMode) {
+                                        Checkbox(
+                                            checked = allShowSelected,
+                                            onCheckedChange = { checked -> toggleCompletedPaths(showPaths, select = checked) },
+                                            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                                                checkedColor = AccentContent,
+                                                uncheckedColor = Color(0xFF9CA3AF)
+                                            )
+                                        )
+                                    }
                                     val activePosterModel: Any? = posterFile ?: matchedPosterUrl ?: videoFramePoster.value
                                     if (activePosterModel != null) {
                                         AsyncImage(
@@ -5684,13 +6853,14 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                                     },
                                                     onClick = {
                                                         showMenuExpanded = false
-                                                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                            filesForShow.forEach { f -> f.delete() }
-                                                            val showPoster = java.io.File(cineVaultDir, "$safeShowPrefix.jpg")
-                                                            if (showPoster.exists()) showPoster.delete()
-                                                            cineVaultDir.listFiles()?.filter { it.extension.equals("jpg", ignoreCase = true) && it.nameWithoutExtension.startsWith(safeShowPrefix) }?.forEach { it.delete() }
-                                                            PosterDownloadTracker.markFailed(safeShowPrefix)
-                                                            viewModel.scanDownloadedFiles()
+                                                        val activePath = viewModel.playingDownloadedFile?.absolutePath
+                                                        val playingHit = filesForShow.firstOrNull {
+                                                            com.example.data.download.MovieDownloadCleanup.isActivelyPlaying(it, activePath)
+                                                        }
+                                                        if (playingHit != null) {
+                                                            pendingStopDeleteMovies = filesForShow to safeShowPrefix
+                                                        } else {
+                                                            executeDeleteMovies(filesForShow, safeShowPrefix)
                                                         }
                                                     }
                                                 )
@@ -5708,15 +6878,11 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                             file = singleFile,
                                             iconSize = 20.dp,
                                             onDelete = {
-                                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                    val singlePoster = java.io.File(cineVaultDir, "${singleFile.nameWithoutExtension}.jpg")
-                                                    if (singlePoster.exists()) singlePoster.delete()
-                                                    val showPoster = java.io.File(cineVaultDir, "$safeShowPrefix.jpg")
-                                                    if (showPoster.exists()) showPoster.delete()
-                                                    cineVaultDir.listFiles()?.filter { it.extension.equals("jpg", ignoreCase = true) && it.nameWithoutExtension.startsWith(safeShowPrefix) }?.forEach { it.delete() }
-                                                    PosterDownloadTracker.markFailed(safeShowPrefix)
-                                                    singleFile.delete()
-                                                    viewModel.scanDownloadedFiles()
+                                                val activePath = viewModel.playingDownloadedFile?.absolutePath
+                                                if (com.example.data.download.MovieDownloadCleanup.isActivelyPlaying(singleFile, activePath)) {
+                                                    pendingStopDeleteMovies = listOf(singleFile) to safeShowPrefix
+                                                } else {
+                                                    executeDeleteMovies(listOf(singleFile), safeShowPrefix)
                                                 }
                                             }
                                         )
@@ -5726,16 +6892,42 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                 if (isExpanded && filesForShow.size > 1) {
                                     Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
                                         filesForShow.forEach { file ->
+                                            val epSelected = file.absolutePath in selectedCompletedPaths
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(vertical = 3.dp)
                                                     .background(ObsidianDark, RoundedCornerShape(6.dp))
-                                                    .clickable { playerPickerFile = file }
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (completedSelectionMode) {
+                                                                toggleCompletedPaths(listOf(file.absolutePath), select = !epSelected)
+                                                            } else {
+                                                                playerPickerFile = file
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            completedSelectionMode = true
+                                                            toggleCompletedPaths(listOf(file.absolutePath), select = !epSelected)
+                                                        }
+                                                    )
                                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = CinematicRed, modifier = Modifier.size(20.dp))
+                                                if (completedSelectionMode) {
+                                                    Checkbox(
+                                                        checked = epSelected,
+                                                        onCheckedChange = { checked ->
+                                                            toggleCompletedPaths(listOf(file.absolutePath), select = checked)
+                                                        },
+                                                        colors = androidx.compose.material3.CheckboxDefaults.colors(
+                                                            checkedColor = AccentContent,
+                                                            uncheckedColor = Color(0xFF9CA3AF)
+                                                        )
+                                                    )
+                                                } else {
+                                                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = CinematicRed, modifier = Modifier.size(20.dp))
+                                                }
                                                 Spacer(modifier = Modifier.width(10.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     val epMatch = Regex("_S(\\d+)E(\\d+)").find(file.nameWithoutExtension)
@@ -5747,19 +6939,11 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                                     file = file,
                                                     iconSize = 18.dp,
                                                     onDelete = {
-                                                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                            if (filesForShow.size <= 1) {
-                                                                // Last episode remaining: clean up posters
-                                                                val epPoster = java.io.File(cineVaultDir, "${file.nameWithoutExtension}.jpg")
-                                                                if (epPoster.exists()) epPoster.delete()
-                                                                val showPoster = java.io.File(cineVaultDir, "$safeShowPrefix.jpg")
-                                                                if (showPoster.exists()) showPoster.delete()
-                                                                cineVaultDir.listFiles()?.filter { it.extension.equals("jpg", ignoreCase = true) && it.nameWithoutExtension.startsWith(safeShowPrefix) }?.forEach { it.delete() }
-                                                                PosterDownloadTracker.markFailed(safeShowPrefix)
-                                                            }
-                                                            // When multiple episodes exist, ONLY delete the video file, preserving posters for the remaining episodes
-                                                            file.delete()
-                                                            viewModel.scanDownloadedFiles()
+                                                        val activePath = viewModel.playingDownloadedFile?.absolutePath
+                                                        if (com.example.data.download.MovieDownloadCleanup.isActivelyPlaying(file, activePath)) {
+                                                            pendingStopDeleteMovies = listOf(file) to (if (filesForShow.size <= 1) safeShowPrefix else "")
+                                                        } else {
+                                                            executeDeleteMovies(listOf(file), if (filesForShow.size <= 1) safeShowPrefix else null)
                                                         }
                                                     }
                                                 )
@@ -5774,6 +6958,86 @@ fun DownloadScreen(viewModel: MovieViewModel) {
             }
         }
         
+        pendingStopDeleteMovies?.let { (filesToDelete, prefix) ->
+            val activeLabel = filesToDelete.firstOrNull {
+                com.example.data.download.MovieDownloadCleanup.isActivelyPlaying(it, viewModel.playingDownloadedFile?.absolutePath)
+            }?.nameWithoutExtension?.replace('_', ' ')
+            com.example.ui.components.ActivePlaybackDeleteDialog(
+                fileLabel = activeLabel,
+                onCancel = { pendingStopDeleteMovies = null },
+                onStopAndDelete = {
+                    pendingStopDeleteMovies = null
+                    executeDeleteMovies(filesToDelete, prefix.ifBlank { null }, stopActiveFirst = true)
+                }
+            )
+        }
+
+        if (showCompletedBulkConfirm) {
+            val targets = downloadedFiles
+                .filter { it.absolutePath in selectedCompletedPaths }
+                .distinctBy { it.absolutePath }
+            val activePath = viewModel.playingDownloadedFile?.absolutePath
+            val playingConflict = targets.firstOrNull {
+                com.example.data.download.MovieDownloadCleanup.isActivelyPlaying(it, activePath)
+            }
+            val totalBytes = targets.sumOf { it.length() }
+            if (playingConflict != null) {
+                com.example.ui.components.ActivePlaybackDeleteDialog(
+                    fileLabel = playingConflict.nameWithoutExtension.replace('_', ' '),
+                    onCancel = { showCompletedBulkConfirm = false },
+                    onStopAndDelete = {
+                        showCompletedBulkConfirm = false
+                        exitCompletedSelection()
+                        executeDeleteMovies(targets, stopActiveFirst = true)
+                    }
+                )
+            } else {
+                AlertDialog(
+                    onDismissRequest = { showCompletedBulkConfirm = false },
+                    containerColor = Appearance.palette.surface,
+                    shape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 18.dp),
+                    title = { Text("Delete ${targets.size} downloaded items?", color = TextPrimary) },
+                    text = {
+                        Text(
+                            "Removes ${targets.size} video file(s) and their exclusively owned subtitles/posters (${com.example.data.download.DownloadStorage.formatBytes(totalBytes)} reclaimable). Sibling episodes and shared show posters are protected.",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showCompletedBulkConfirm = false
+                            exitCompletedSelection()
+                            executeDeleteMovies(targets)
+                        }) { Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.SemiBold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showCompletedBulkConfirm = false }) { Text("Cancel", color = TextSecondary) }
+                    }
+                )
+            }
+        }
+
+        pendingCancelActive?.let { act ->
+            val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager
+            AlertDialog(
+                onDismissRequest = { pendingCancelActive = null },
+                containerColor = Appearance.palette.surface,
+                title = { Text("Cancel download?", color = TextPrimary) },
+                text = { Text("Stops \"${act.title}\" and removes its partial file.", color = TextSecondary) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (act.id < 0) DownloadQueue.stop(context, (-act.id).toInt(), true)
+                        else manager?.remove(act.id)
+                        pendingCancelActive = null
+                    }) { Text("Cancel download", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingCancelActive = null }) { Text("Keep", color = TextSecondary) }
+                }
+            )
+        }
+
         if (playerPickerFile != null) {
             val fileToPlay = playerPickerFile!!
             val externalPlayers = remember(context) { getInstalledVideoPlayers(context) }
@@ -5831,7 +7095,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                             .clip(RoundedCornerShape(12.dp))
                             .background(ObsidianDark)
                             .clickable {
-                                viewModel.playingDownloadedFile = fileToPlay
+                                viewModel.playDownloadedFile(fileToPlay)
                                 playerPickerFile = null
                             }
                             .padding(12.dp),
@@ -6155,6 +7419,14 @@ fun OfflinePlayerScreen(
     onDismiss: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(fileToPlay.absolutePath) {
+        com.example.data.download.MovieDownloadCleanup.activePlayingVideoPath = fileToPlay.absolutePath
+        onDispose {
+            if (com.example.data.download.MovieDownloadCleanup.activePlayingVideoPath == fileToPlay.absolutePath) {
+                com.example.data.download.MovieDownloadCleanup.activePlayingVideoPath = null
+            }
+        }
+    }
     val epMatch = Regex("_S(\\d+)E(\\d+)").find(fileToPlay.nameWithoutExtension)
     val displayTitle = if (epMatch != null) {
         val showPrefix = fileToPlay.nameWithoutExtension.substringBefore("_S").replace("_", " ")
@@ -6351,16 +7623,19 @@ fun OfflinePlayerScreen(
         offlineSurroundProcessor.mode = com.example.util.SurroundMode.fromKey(display.surroundMode)
     }
 
+    var localAudioLabels by remember(fileToPlay) { mutableStateOf<Map<Int, String>>(emptyMap()) }
     val exoPlayer = remember(fileToPlay, display.decoder) {
-        val mediaItemBuilder = androidx.media3.common.MediaItem.Builder()
-            .setUri(android.net.Uri.fromFile(fileToPlay))
-
-        androidx.media3.exoplayer.ExoPlayer.Builder(context, renderers(context, display.decoder, offlineSurroundProcessor)).build().apply {
-            setMediaItem(mediaItemBuilder.build(), currentOfflineProgressMs)
-            prepare()
-            playWhenReady = isOfflinePlaying
-            setPlaybackSpeed(selectedOfflineSpeed)
+        ExoPlayer.Builder(context, renderers(context, display.decoder, offlineSurroundProcessor)).build()
+    }
+    LaunchedEffect(exoPlayer) {
+        val local = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.example.data.download.localPlayback(fileToPlay)
         }
+        localAudioLabels = local.audioLabels
+        exoPlayer.setMediaSource(local.source, currentOfflineProgressMs)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = isOfflinePlaying
+        exoPlayer.setPlaybackSpeed(selectedOfflineSpeed)
     }
 
     LaunchedEffect(exoPlayer, selectedOfflineSub, embedded) {
@@ -6464,7 +7739,19 @@ fun OfflinePlayerScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+    ) {
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { ctx ->
                 val view = android.view.LayoutInflater.from(ctx).inflate(com.example.R.layout.texture_player_view, null) as androidx.media3.ui.PlayerView
@@ -6859,6 +8146,7 @@ fun OfflinePlayerScreen(
                 onDismiss = { activeOfflineSheet = null },
                 display = display,
                 surround = offlineSurroundProcessor,
+                localAudioLabels = localAudioLabels,
                 extraPlayback = { PlaybackPreferences(display) }
             )
         }
@@ -7270,7 +8558,9 @@ fun W2GPartyPlayerBottomView(
 internal fun applyImmersiveMode(activity: android.app.Activity, immersive: Boolean) {
     val window = activity.window
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, !immersive)
+        // Keep edge-to-edge enabled at all times; toggling decorFitsSystemWindows back to true
+        // causes adjustResize to shrink the root AND double-pad IME-aware docks halfway up.
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior =
             androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

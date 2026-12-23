@@ -9,30 +9,25 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.max
 
 val GlassSpacing = 12.dp
 
 /**
- * Shared CineVault glass renderer.
+ * Shared CineVault surface renderer for standard content and controls.
  *
- * Minimal: one flat neutral surface with a hairline outline. No gradients,
- * no shadow, no blur and no accent wash.
+ * Minimal: one flat neutral surface with a hairline outline.
+ * Boxy Legacy: flat neutral surface with a squarer corner and a firmer outline.
+ * Liquid Glass: restrained neutral frosted material - a controlled translucent
+ * body, one thin soft edge highlight and a small natural shadow. No colour wash,
+ * no bloom, no glossy diagonal sheen and no accent tint bleeding.
  *
- * Liquid Glass: a clean, transparent neutral surface built from repeated
- * layers instead of opaque cards or metallic gradients -
- *  - a low-alpha frosted body fill,
- *  - a soft light bloom in the top-left corner (refraction),
- *  - a diagonal edge reflection across the glass,
- *  - a thin specular inner top line and a bright-to-soft outer edge,
- *  - a small, soft shadow for depth.
- * The selected accent colour is never used as a surface fill.
+ * For optical glass controls (navigation, provider selector, floating header)
+ * the native shader engine in ui/glass/DrawCineGlass.kt is used instead.
  */
 fun Modifier.cineGlassSurface(
     radius: Dp = 18.dp,
@@ -41,7 +36,6 @@ fun Modifier.cineGlassSurface(
     tint: Color = Color.Unspecified
 ): Modifier {
     val palette = Appearance.palette
-    val shape = RoundedCornerShape(radius)
     val explicitTint = tint != Color.Unspecified
     val baseTint = when {
         explicitTint -> tint
@@ -52,24 +46,34 @@ fun Modifier.cineGlassSurface(
     val darkGlass = Appearance.relativeLuminance(baseTint) < 0.38
 
     if (Appearance.isMinimal) {
+        val shape = RoundedCornerShape(radius)
         val flat = if (explicitTint) baseTint else palette.surface
-        val outline = if (explicitTint && darkGlass) Color.White.copy(alpha = 0.20f) else palette.outline
+        val outline = if (explicitTint && darkGlass) Color.White.copy(alpha = 0.18f) else palette.outline
         return clip(shape)
             .background(flat)
             .border(1.dp, outline, shape)
     }
 
+    if (Appearance.isLegacy) {
+        val shape = RoundedCornerShape(radius.coerceAtMost(10.dp))
+        val flat = if (explicitTint) baseTint else palette.surface
+        return clip(shape)
+            .background(flat)
+            .border(1.dp, palette.outline, shape)
+    }
+
+    val shape = RoundedCornerShape(radius)
     val requested = alpha.coerceIn(0.20f, 0.92f)
     val bodyAlpha = if (darkGlass) {
-        (requested * 0.66f + 0.05f).coerceIn(0.30f, 0.64f)
+        (0.34f + requested * 0.34f).coerceIn(0.38f, 0.66f)
     } else {
-        (0.36f + requested * 0.28f).coerceIn(0.44f, 0.68f)
+        (0.44f + requested * 0.30f).coerceIn(0.52f, 0.74f)
     }
-    val shadowElevation = if (elevation <= 0.dp) 1.dp else elevation.coerceAtMost(6.dp)
-    val ambient = if (darkGlass) Color.Black.copy(alpha = 0.38f) else Color(0xFF1A2235).copy(alpha = 0.14f)
-    val spot = if (darkGlass) Color.Black.copy(alpha = 0.32f) else Color(0xFF1A2235).copy(alpha = 0.10f)
-    val edgeLine = if (darkGlass) Color.White.copy(alpha = 0.22f) else palette.outline
-    val whiteGlow = if (darkGlass) 0.12f else 0.55f
+    val shadowElevation = if (elevation <= 0.dp) 1.dp else elevation.coerceAtMost(4.dp)
+    val ambient = if (darkGlass) Color.Black.copy(alpha = 0.28f) else Color(0xFF1A2235).copy(alpha = 0.10f)
+    val spot = if (darkGlass) Color.Black.copy(alpha = 0.22f) else Color(0xFF1A2235).copy(alpha = 0.08f)
+    val edgeTop = if (darkGlass) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.85f)
+    val edgeBottom = if (darkGlass) Color.White.copy(alpha = 0.06f) else palette.outline.copy(alpha = 0.65f)
 
     return shadow(shadowElevation, shape, clip = false, ambientColor = ambient, spotColor = spot)
         .clip(shape)
@@ -77,56 +81,21 @@ fun Modifier.cineGlassSurface(
             val corner = CornerRadius(radius.toPx(), radius.toPx())
             val body = Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0f to baseTint.copy(alpha = (bodyAlpha + (if (darkGlass) 0.06f else 0.05f)).coerceAtMost(0.78f)),
-                    0.48f to baseTint.copy(alpha = bodyAlpha),
-                    1f to baseTint.copy(alpha = (bodyAlpha - 0.05f).coerceAtLeast(0.26f))
+                    0f to baseTint.copy(alpha = (bodyAlpha + 0.04f).coerceAtMost(0.76f)),
+                    0.55f to baseTint.copy(alpha = bodyAlpha),
+                    1f to baseTint.copy(alpha = (bodyAlpha - 0.04f).coerceAtLeast(0.30f))
                 )
             )
-            val bloom = Brush.radialGradient(
-                colors = listOf(Color.White.copy(alpha = whiteGlow), Color.Transparent),
-                center = Offset(size.width * 0.16f, 0f),
-                radius = max(size.width * 0.78f, 1f)
-            )
-            val refraction = Brush.linearGradient(
-                colorStops = arrayOf(
-                    0f to Color.Transparent,
-                    0.44f to Color.White.copy(alpha = if (darkGlass) 0.045f else 0.20f),
-                    0.56f to Color.White.copy(alpha = if (darkGlass) 0.075f else 0.30f),
-                    1f to Color.Transparent
-                ),
-                start = Offset(size.width * 0.05f, size.height),
-                end = Offset(size.width * 0.95f, 0f)
-            )
-            val outerEdge = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (darkGlass) 0.34f else 0.95f),
-                    Color.White.copy(alpha = if (darkGlass) 0.06f else 0.34f),
-                    edgeLine.copy(alpha = if (darkGlass) 0.55f else 0.55f),
-                    Color.White.copy(alpha = if (darkGlass) 0.14f else 0.46f)
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            )
-            val topSpecular = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (darkGlass) 0.20f else 0.72f),
-                    Color.Transparent
-                ),
-                endY = size.height * 0.42f
+            val edge = Brush.verticalGradient(
+                colors = listOf(edgeTop, edgeBottom),
+                startY = 0f,
+                endY = size.height.coerceAtLeast(1f)
             )
             val strokeWidth = 1.dp.toPx()
             onDrawBehind {
                 drawRoundRect(brush = body, cornerRadius = corner)
-                drawRoundRect(brush = bloom, cornerRadius = corner)
-                drawRoundRect(brush = refraction, cornerRadius = corner)
                 drawRoundRect(
-                    brush = topSpecular,
-                    size = Size(size.width, size.height),
-                    cornerRadius = corner,
-                    style = Stroke(width = strokeWidth)
-                )
-                drawRoundRect(
-                    brush = outerEdge,
+                    brush = edge,
                     cornerRadius = corner,
                     style = Stroke(width = strokeWidth)
                 )
@@ -136,63 +105,38 @@ fun Modifier.cineGlassSurface(
 
 /**
  * Screen background shared by every main screen.
- * Minimal: flat background colour. Liquid Glass: clean neutral base with soft
- * ambient light pools so translucent glass surfaces have depth beneath them.
- * It is a static draw-cache layer, so it adds no per-frame rendering cost.
+ * Minimal / Boxy Legacy: flat background colour.
+ * Liquid Glass: clean neutral base with one very soft neutral light gradient so
+ * translucent controls have depth beneath them. No accent colour wash.
  */
 fun Modifier.cineVaultScreenBackground(): Modifier {
     val palette = Appearance.palette
-    if (Appearance.isMinimal) return background(palette.background)
+    if (Appearance.isMinimal || Appearance.isLegacy || Appearance.isAmoled) return background(palette.background)
     val dark = Appearance.resolvedDark
-    val amoled = Appearance.isAmoled
-    val accent = Appearance.accent
     return drawWithCache {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
-        val span = max(w, h)
-        val base = Brush.verticalGradient(
-            listOf(
-                palette.background,
-                when {
-                    amoled -> Color(0xFF030305)
-                    dark -> Color(0xFF08080C)
-                    else -> Color(0xFFEEF0F5)
-                }
-            )
-        )
-        val topGlow = Brush.radialGradient(
+        val endTint = if (dark) {
+            androidx.compose.ui.graphics.lerp(palette.background, Color.Black, 0.25f)
+        } else {
+            androidx.compose.ui.graphics.lerp(palette.background, palette.outline, 0.16f)
+        }
+        val base = Brush.verticalGradient(listOf(palette.background, endTint))
+        val softLight = Brush.radialGradient(
             colors = listOf(
-                (if (dark) Color(0xFF1A1D30) else Color.White).copy(alpha = if (dark) 0.92f else 0.96f),
+                (if (dark) palette.surfaceElevated else Color.White).copy(alpha = if (dark) 0.38f else 0.55f),
                 Color.Transparent
             ),
-            center = Offset(w * 0.08f, h * 0.03f),
-            radius = span * 0.82f
-        )
-        val sideGlow = Brush.radialGradient(
-            colors = listOf(
-                (if (dark) Color(0xFF0D1824) else Color(0xFFDCE4F3)).copy(alpha = if (dark) 0.85f else 0.68f),
-                Color.Transparent
-            ),
-            center = Offset(w * 0.96f, h * 0.42f),
-            radius = span * 0.72f
-        )
-        val accentPool = Brush.radialGradient(
-            colors = listOf(
-                accent.copy(alpha = if (dark) 0.10f else 0.06f),
-                Color.Transparent
-            ),
-            center = Offset(w * 0.14f, h * 0.96f),
-            radius = span * 0.66f
+            center = Offset(w * 0.14f, h * 0.02f),
+            radius = maxOf(w, h) * 0.80f
         )
         onDrawBehind {
             drawRect(brush = base)
-            drawRect(brush = topGlow)
-            drawRect(brush = sideGlow)
-            drawRect(brush = accentPool)
+            drawRect(brush = softLight)
         }
     }
 }
 
 /** Shared card surface alias kept for existing call sites. */
 fun Modifier.glass(radius: Dp = 18.dp, elevation: Dp = 0.dp): Modifier =
-    cineGlassSurface(radius = radius, alpha = 0.54f, elevation = elevation)
+    cineGlassSurface(radius = radius, alpha = 0.50f, elevation = elevation)

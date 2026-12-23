@@ -43,6 +43,7 @@ import com.example.ui.components.LiquidGlassButton
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MovieViewModel
+import com.example.util.CineVaultShare
 
 /**
  * Settings is split into a short landing page (account card + five category
@@ -63,9 +64,13 @@ private const val SettingsPagePersonalization = "personalization"
 @Composable
 fun SettingsScreen(
     viewModel: MovieViewModel,
+    onBack: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
     onNavigateToWatchlist: () -> Unit = {},
-    onNavigateToManageCategories: () -> Unit = {}
+    onNavigateToManageCategories: () -> Unit = {},
+    onNavigateToCustomizeHome: () -> Unit = {},
+    onNavigateToNotifications: () -> Unit = {},
+    onNavigateToMusicSettings: () -> Unit = {}
 ) {
     var showLoginForm by remember { mutableStateOf(false) }
     // null => settings landing page, otherwise one of the SettingsPage* keys.
@@ -152,7 +157,27 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.Top
                 ) {
-                    // Account / profile card is always the top of Settings.
+                    // Proper Settings title with back navigation.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("settings_back"),
+                        ) {
+                            Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    }
+
+                    SettingsSectionLabel("Account")
+                    Spacer(Modifier.height(6.dp))
                     SettingsAccountCard(
                         user = user,
                         isLoggedIn = viewModel.isLoggedIn,
@@ -179,73 +204,152 @@ fun SettingsScreen(
                             showEditNicknameDialog = true
                         }
                     )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    // The five settings categories.
-                    SettingsCategoryRow(
-                        icon = Icons.Filled.History,
-                        title = "Media Library",
-                        description = "History & watchlist",
-                        onClick = { currentPage = SettingsPageLibrary }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SettingsCategoryRow(
-                        icon = Icons.Filled.Download,
-                        title = "Downloads",
-                        description = "Download preferences",
-                        onClick = { currentPage = SettingsPageDownloads }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SettingsCategoryRow(
-                        icon = Icons.Filled.Tune,
-                        title = "Content & Providers",
-                        description = "Providers, region & tabs",
-                        onClick = { currentPage = SettingsPageProviders }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SettingsCategoryRow(
-                        icon = Icons.Filled.Palette,
-                        title = "Personalization",
-                        description = "Theme, accent colour & layout",
-                        onClick = { currentPage = SettingsPagePersonalization }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SettingsCategoryRow(
-                        icon = Icons.Filled.Groups,
-                        title = "Community",
-                        description = "Watch parties & Telegram",
-                        onClick = { currentPage = SettingsPageCommunity }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SettingsCategoryRow(
-                        icon = Icons.Filled.Info,
-                        title = "About & Updates",
-                        description = "Version & updates",
-                        onClick = { currentPage = SettingsPageAbout }
-                    )
-
-                    Spacer(modifier = Modifier.height(28.dp))
-
-                    // Sign Out Button (if logged in)
                     if (viewModel.isLoggedIn) {
-                        LiquidGlassButton(
-                            text = "Sign Out",
-                            icon = Icons.Filled.ExitToApp,
-                            onClick = {
-                                viewModel.logoutUser {
-                                    Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
-                                }
-                            },
+                        Spacer(Modifier.height(8.dp))
+                        Row(
                             modifier = Modifier
-                                .fillMaxWidth(0.9f)
-                                .align(Alignment.CenterHorizontally)
-                                .height(48.dp)
-                                .testTag("logout_button")
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, Appearance.palette.outline, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    viewModel.logoutUser {
+                                        Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                                .testTag("logout_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Filled.ExitToApp, contentDescription = null, tint = AccentContent, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text("Sign out", color = AccentContent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Spacer(Modifier.height(20.dp))
+                    SettingsSectionLabel("Content & preferences")
+                    Spacer(Modifier.height(6.dp))
+                    SettingsGroupCard {
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.History,
+                            title = "Media Library",
+                            description = "History & watchlist",
+                            testTag = "settings_media_library",
+                            onClick = { currentPage = SettingsPageLibrary }
+                        )
+                        SettingsRowDivider()
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.Download,
+                            title = "Downloads",
+                            description = "Download preferences",
+                            testTag = "settings_downloads",
+                            onClick = { currentPage = SettingsPageDownloads }
+                        )
+                        SettingsRowDivider()
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.Tune,
+                            title = "Content & Providers",
+                            description = "Providers, region, tabs & Customize Home",
+                            testTag = "settings_providers",
+                            onClick = { currentPage = SettingsPageProviders }
+                        )
+                        SettingsRowDivider()
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.Notifications,
+                            title = "Notifications",
+                            description = "Announcements, MovieBox, downloads & playback",
+                            testTag = "settings_notifications",
+                            onClick = onNavigateToNotifications
                         )
                     }
 
-                    Spacer(modifier = Modifier.navigationBarsPadding().height(124.dp))
+                    Spacer(Modifier.height(20.dp))
+                    SettingsSectionLabel("Appearance")
+                    Spacer(Modifier.height(6.dp))
+                    SettingsGroupCard {
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.Palette,
+                            title = "Personalization",
+                            description = "Theme, accent colour & layout",
+                            testTag = "settings_personalization",
+                            onClick = { currentPage = SettingsPagePersonalization }
+                        )
+                        SettingsRowDivider()
+                        // Current interface style and accent colour preview.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { currentPage = SettingsPagePersonalization }
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                                .testTag("settings_appearance_preview"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Current look", color = TextSecondary, fontSize = 11.sp)
+                                Spacer(Modifier.height(2.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        Appearance.style.label,
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(Appearance.accent)
+                                            .border(1.dp, Appearance.palette.outline, CircleShape)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        Appearance.hexString(Appearance.accent),
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            Icon(
+                                Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(20.dp))
+                    SettingsSectionLabel("More")
+                    Spacer(Modifier.height(6.dp))
+                    SettingsGroupCard {
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.Groups,
+                            title = "Community",
+                            description = "Watch parties & Telegram",
+                            testTag = "settings_community",
+                            onClick = { currentPage = SettingsPageCommunity }
+                        )
+                        SettingsRowDivider()
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.Share,
+                            title = "Share CineVault",
+                            description = "Share the app with friends",
+                            testTag = "settings_share_app",
+                            onClick = { CineVaultShare.shareCineVault(context) }
+                        )
+                        SettingsRowDivider()
+                        SettingsCategoryRow(
+                            icon = Icons.Filled.Info,
+                            title = "About & Updates",
+                            description = "Version & updates",
+                            testTag = "settings_about",
+                            onClick = { currentPage = SettingsPageAbout }
+                        )
+                    }
+
+                    Spacer(Modifier.navigationBarsPadding().height(98.dp))
                 }
             } else {
                 Column(
@@ -275,7 +379,8 @@ fun SettingsScreen(
                             viewModel = viewModel,
                             onProviderClick = { showProviderDialog = true },
                             onLocationClick = { showLocationDialog = true },
-                            onNavigateToManageCategories = onNavigateToManageCategories
+                            onNavigateToManageCategories = onNavigateToManageCategories,
+                            onNavigateToCustomizeHome = onNavigateToCustomizeHome
                         )
 
                         SettingsPagePersonalization -> SettingsPersonalizationPage()
@@ -295,7 +400,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.navigationBarsPadding().height(124.dp))
+                    Spacer(modifier = Modifier.navigationBarsPadding().height(98.dp))
                 }
             }
         } else {
@@ -388,6 +493,41 @@ private fun resolveAppVersionName(context: Context): String {
 // ---------------------------------------------------------------------------
 
 @Composable
+private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Appearance.palette.surface)
+            .border(1.dp, Appearance.palette.outline.copy(alpha = 0.65f), shape),
+        content = content
+    )
+}
+
+@Composable
+private fun SettingsSectionLabel(text: String) {
+    Text(
+        text = text,
+        color = TextSecondary,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.5.sp
+    )
+}
+
+@Composable
+private fun SettingsRowDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .height(1.dp)
+            .background(Appearance.palette.outline.copy(alpha = 0.50f))
+    )
+}
+
+@Composable
 private fun SettingsAccountCard(
     user: UserProfile?,
     isLoggedIn: Boolean,
@@ -397,10 +537,13 @@ private fun SettingsAccountCard(
     onLoginClick: () -> Unit,
     onEditProfileClick: () -> Unit
 ) {
+    val accountShape = RoundedCornerShape(14.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlass(radius = 18.dp, alpha = 0.50f)
+            .clip(accountShape)
+            .background(Appearance.palette.surface)
+            .border(1.dp, Appearance.palette.outline.copy(alpha = 0.65f), accountShape)
             .clickable {
                 if (isLoggedIn) {
                     onEditProfileClick()
@@ -412,13 +555,13 @@ private fun SettingsAccountCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Avatar Circle
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
                     .background(Appearance.palette.surfaceElevated)
                     .clickable { onAvatarClick() },
@@ -459,11 +602,11 @@ private fun SettingsAccountCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (isLoggedIn && !user?.nickname.isNullOrEmpty()) user!!.nickname else "Log in to your account",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = TextPrimary
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 if (isLoggedIn) {
                     Text(
                         text = "ID: ${if (!user?.userId.isNullOrEmpty()) user!!.userId else "00000000"}",
@@ -480,11 +623,15 @@ private fun SettingsAccountCard(
             }
 
             if (!isLoggedIn) {
-                LiquidGlassButton(
-                    text = "Log In",
-                    onClick = onLoginClick,
-                    modifier = Modifier.height(38.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(CinematicRed)
+                        .clickable { onLoginClick() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text("Log in", color = OnAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             } else {
                 Icon(
                     imageVector = Icons.Filled.Edit,
@@ -502,54 +649,57 @@ private fun SettingsCategoryRow(
     icon: ImageVector,
     title: String,
     description: String,
+    testTag: String = "",
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlass(radius = 18.dp, tint = ObsidianCard, alpha = 0.42f)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .defaultMinSize(minHeight = 54.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Appearance.accentContainer),
+                .size(34.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(Appearance.palette.surfaceElevated),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = title,
+                contentDescription = null,
                 tint = Appearance.accentContent,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 color = TextPrimary,
                 fontWeight = FontWeight.SemiBold
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = description,
                 fontSize = 12.sp,
-                color = TextSecondary
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         Icon(
-            imageVector = Icons.Filled.KeyboardArrowRight,
-            contentDescription = "Open $title",
-            tint = TextSecondary,
-            modifier = Modifier.size(20.dp)
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = TextSecondary.copy(alpha = 0.7f),
+            modifier = Modifier.size(18.dp)
         )
     }
 }
@@ -568,8 +718,10 @@ private fun SettingsSubPageHeader(
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .liquidGlass(radius = 50.dp, alpha = 0.44f)
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Appearance.palette.surface)
+                .border(1.dp, Appearance.palette.outline, CircleShape)
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center
         ) {
@@ -577,7 +729,7 @@ private fun SettingsSubPageHeader(
                 imageVector = Icons.Filled.ArrowBack,
                 contentDescription = "Back",
                 tint = TextPrimary,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
 
@@ -612,9 +764,7 @@ private fun SettingsLibraryPage(
     onNavigateToHistory: () -> Unit,
     onNavigateToWatchlist: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
-    ) {
+    SettingsGroupCard {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Watch History Row
             Column(
@@ -801,11 +951,10 @@ private fun SettingsProvidersPage(
     viewModel: MovieViewModel,
     onProviderClick: () -> Unit,
     onLocationClick: () -> Unit,
-    onNavigateToManageCategories: () -> Unit
+    onNavigateToManageCategories: () -> Unit,
+    onNavigateToCustomizeHome: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
-    ) {
+    SettingsGroupCard {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Manage Providers Row
             Row(
@@ -949,6 +1098,52 @@ private fun SettingsProvidersPage(
                     modifier = Modifier.size(18.dp)
                 )
             }
+
+            HorizontalDivider(
+                color = Appearance.palette.outline.copy(alpha = 0.55f),
+                thickness = 1.dp,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+
+            // Customize Home Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNavigateToCustomizeHome() }
+                    .padding(14.dp)
+                    .testTag("settings_customize_home"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.DashboardCustomize,
+                        contentDescription = "Customize Home",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Customize Home",
+                            fontSize = 15.sp,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Reorder or hide sections per provider",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = "Navigate",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -959,9 +1154,7 @@ private fun SettingsCommunityPage(
     onWatchTogetherClick: () -> Unit,
     onTelegramClick: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
-    ) {
+    SettingsGroupCard {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Watch Together (W2G) is an AniFam-only feature.
             if (viewModel.isAniFam) {
@@ -1102,9 +1295,7 @@ private fun SettingsAboutPage(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().liquidGlass(radius = 18.dp, alpha = 0.50f)
-    ) {
+    SettingsGroupCard {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Check for Updates Row
             Row(
@@ -1216,7 +1407,8 @@ private fun SettingsEditNicknameDialog(
                 Text("Cancel", color = TextSecondary)
             }
         },
-        containerColor = ObsidianCard
+        containerColor = Appearance.palette.surface,
+        shape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 18.dp)
     )
 }
 
@@ -1225,11 +1417,14 @@ private fun SettingsProviderPickerDialog(
     viewModel: MovieViewModel,
     onDismiss: () -> Unit
 ) {
+    val dialogShape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 18.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = dialogShape,
+        containerColor = Appearance.palette.surface,
         title = { Text("Select Provider", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val providers = listOf(
                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
@@ -1240,18 +1435,18 @@ private fun SettingsProviderPickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(if (Appearance.isLegacy) 8.dp else 12.dp))
                             .background(if (isSelected) Appearance.accentContainer else Appearance.palette.surfaceElevated)
                             .border(
-                                width = 1.dp,
+                                width = 0.75.dp,
                                 color = if (isSelected) Appearance.accentContent.copy(alpha = 0.55f) else Appearance.palette.outline,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(if (Appearance.isLegacy) 8.dp else 12.dp)
                             )
                             .clickable {
                                 viewModel.switchProvider(prov.first)
                                 onDismiss()
                             }
-                            .padding(14.dp),
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1260,31 +1455,34 @@ private fun SettingsProviderPickerDialog(
                                 painter = painterResource(id = prov.third),
                                 contentDescription = prov.second,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(32.dp)
                                     .clip(RoundedCornerShape(8.dp))
                             )
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = prov.second,
-                                color = TextPrimary,
-                                fontSize = 16.sp,
+                                color = if (isSelected) Appearance.accentContent else TextPrimary,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = {
-                                viewModel.switchProvider(prov.first)
-                                onDismiss()
-                            },
-                            colors = RadioButtonDefaults.colors(selectedColor = Appearance.accentContent)
-                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected",
+                                tint = Appearance.accentContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
         },
-        confirmButton = {},
-        containerColor = ObsidianCard
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = TextSecondary)
+            }
+        }
     )
 }
 
@@ -1293,11 +1491,14 @@ private fun SettingsLocationPickerDialog(
     viewModel: MovieViewModel,
     onDismiss: () -> Unit
 ) {
+    val dialogShape = RoundedCornerShape(if (Appearance.isLegacy) 10.dp else 18.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = dialogShape,
+        containerColor = Appearance.palette.surface,
         title = { Text("Select Region", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val regions = listOf(
                     Triple("40401", "in", "India"),
                     Triple("90101", "us", "United States"),
@@ -1307,28 +1508,37 @@ private fun SettingsLocationPickerDialog(
                     Triple("72402", "br", "Brazil"),
                     Triple("25001", "ru", "Russia")
                 )
-                regions.forEach { reg ->
+                regions.forEachIndexed { idx, reg ->
                     val isSelected = viewModel.customMcc == reg.first && viewModel.customCountryIso == reg.second
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 viewModel.applyCustomSandbox(reg.first, reg.second)
                                 onDismiss()
                             }
-                            .padding(vertical = 12.dp),
+                            .padding(horizontal = 8.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = {
-                                viewModel.applyCustomSandbox(reg.first, reg.second)
-                                onDismiss()
-                            },
-                            colors = RadioButtonDefaults.colors(selectedColor = Appearance.accentContent)
+                        Text(
+                            reg.third,
+                            color = if (isSelected) Appearance.accentContent else TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(reg.third, color = TextPrimary, fontSize = 16.sp)
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected",
+                                tint = Appearance.accentContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (idx < regions.lastIndex) {
+                        HorizontalDivider(color = Appearance.palette.outline.copy(alpha = 0.25f))
                     }
                 }
             }
@@ -1337,8 +1547,7 @@ private fun SettingsLocationPickerDialog(
             TextButton(onClick = onDismiss) {
                 Text("Close", color = TextSecondary)
             }
-        },
-        containerColor = ObsidianCard
+        }
     )
 }
 
@@ -1540,7 +1749,7 @@ fun WatchTogetherHubDialog(
                                                     shape = RoundedCornerShape(4.dp)
                                                 ) {
                                                     Text(
-                                                        text = "🔴 LIVE",
+                                                        text = "LIVE",
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = AccentContent,
@@ -1562,7 +1771,7 @@ fun WatchTogetherHubDialog(
                                                 }
 
                                                 Text(
-                                                    text = "👥 ${room.members ?: 1}",
+                                                    text = "${room.members ?: 1} watching",
                                                     fontSize = 11.sp,
                                                     color = TextSecondary
                                                 )

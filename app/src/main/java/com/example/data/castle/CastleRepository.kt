@@ -459,6 +459,8 @@ class CastleRepository(
                 )
                 if (matches.isNotEmpty()) searchCache[cacheKey] = result
                 return result
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 liveFailed = true
                 lastError = e.message ?: "CASTLE is unavailable right now"
@@ -485,10 +487,15 @@ class CastleRepository(
                 val titles = if (clean.isBlank()) {
                     liveClient.getTrending(1).map { it.name }.distinct().take(10)
                 } else {
-                    liveClient.search(clean, 1).map { it.name }.distinct().take(8)
+                    val key = "$clean|1".lowercase(Locale.ROOT)
+                    val cachedItems = searchCache[key]?.items
+                    val source = cachedItems ?: liveClient.search(clean, 1)
+                    source.map { it.name }.distinct().take(8)
                 }
                 lastError = null
                 return titles
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e.message ?: "CASTLE is unavailable right now"
             }
@@ -580,6 +587,8 @@ class CastleRepository(
                 lastError = e.message ?: "CASTLE is unavailable right now"
             }
         }
+        // Fixtures have no per-language source. Never substitute one for a failed live dub.
+        if (liveClient != null && !resourceId.isNullOrBlank()) return PlayInfo()
         val fallback = fixturePlayInfo(subjectId, season, episode, resourceId)
         if (fallback.streamList.isNotEmpty()) return fallback
         if (lastError == null) lastError = "CASTLE has no playable stream for this selection"

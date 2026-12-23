@@ -39,12 +39,17 @@ fun isRuntimeShaderSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION
 @Composable
 fun rememberGlassTier(): GlassTier {
     val context = LocalContext.current
-    return remember(context) {
+    val style = com.example.ui.theme.Appearance.style
+    return remember(context, style) {
+        if (com.example.ui.theme.Appearance.isMinimal || com.example.ui.theme.Appearance.isLegacy) {
+            return@remember GlassTier.LEGACY
+        }
         val activityManager = context.getSystemService(ActivityManager::class.java)
         val powerManager = context.getSystemService(PowerManager::class.java)
         when {
             activityManager?.isLowRamDevice == true -> GlassTier.LEGACY
-            powerManager?.isPowerSaveMode == true && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> GlassTier.LEGACY
+            powerManager?.isPowerSaveMode == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> GlassTier.BLUR_ONLY
+            powerManager?.isPowerSaveMode == true -> GlassTier.LEGACY
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> GlassTier.FULL
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> GlassTier.BLUR_ONLY
             else -> GlassTier.LEGACY

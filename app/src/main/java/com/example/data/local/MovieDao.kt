@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface MovieDao {
+    // Watch Later ("favorites" table kept intact for zero data loss)
     @Query("SELECT * FROM favorites ORDER BY addedAt DESC")
     fun getAllFavorites(): Flow<List<FavoriteEntity>>
 
@@ -35,6 +36,22 @@ interface MovieDao {
     @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE id = :id LIMIT 1)")
     suspend fun isFavoriteDirect(id: String): Boolean
 
+    // Independent Heart Favorites (Room v3)
+    @Query("SELECT * FROM user_favorites ORDER BY addedAt DESC")
+    fun getAllHeartFavorites(): Flow<List<HeartFavoriteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHeartFavorite(favorite: HeartFavoriteEntity)
+
+    @Query("DELETE FROM user_favorites WHERE id = :id")
+    suspend fun deleteHeartFavoriteById(id: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM user_favorites WHERE id = :id LIMIT 1)")
+    fun isHeartFavorite(id: String): Flow<Boolean>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM user_favorites WHERE id = :id LIMIT 1)")
+    suspend fun isHeartFavoriteDirect(id: String): Boolean
+
     @Query("SELECT * FROM watch_history ORDER BY timestamp DESC")
     fun getAllHistory(): Flow<List<HistoryEntity>>
 
@@ -46,7 +63,6 @@ interface MovieDao {
 
     @Query("DELETE FROM watch_history WHERE id = :id")
     suspend fun deleteHistoryById(id: String)
-
 
     @Query("SELECT * FROM watch_history WHERE id = :id LIMIT 1")
     suspend fun getHistoryById(id: String): HistoryEntity?
