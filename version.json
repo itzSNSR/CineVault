@@ -1,7 +1,7 @@
 {
-  "versionName": "6.1",
-  "versionCode": 22,
-  "forceUpdate": false,
-  "changelog": "CineVault 6.1 is here!\n\n• Castle 1080p quality support\n• Improved MovieBox playback\n• Better YouTube Music search with live results, remixes & YouTube-first option\n• Improved YouTube Music playback stability (direct Opus/AAC + HLS fallback)\n• Search results now play relevant Up Next radio songs instead of queuing search rows\n• Improved music recommendations, personalized signed-in mixes & liked songs sync\n• Optional YouTube Music sign-in & Smart Download for liked songs\n• Updated Music Settings layout, source logos & scrollable update notes\n\nPrevious 6.0 highlights\n• CineMusic (JioSaavn & YouTube Music), downloads, lyrics, Auto Queue, 6-band EQ, Extra Bass, Surround, Crossfade, Sleep Timer & Karaoke\n• Live Radio and Podcasts with downloads\n• Refined Liquid Glass UI & separate Movie/Music settings\n\nUpdate directly from Settings → Check for Update!\n\nMade by SNSR.",
-  "downloadUrl": "https://github.com/itzSNSR/CineVault/releases/download/v6.1/CineVault-v6.1.apk"
+    "versionName":  "6.2",
+    "versionCode":  23,
+    "forceUpdate":  true,
+    "changelog":  "Hello Friends! We have moved to GitLab.\n\nInstall this small update (221 KB) to get the latest CineVault directly from GitLab or visit https://cinevaultdownload.vercel.app/",
+    "downloadUrl":  "https://github.com/itzSNSR/CineVault/releases/download/v6.2/CineVault-v6.2.apk"
 }
